@@ -42,12 +42,12 @@
 
 部署页保留 `APP_URL` 和 `PROVIDER_KEY_VERSION`，普通部署无需修改它们的默认值。`APP_URL`、`GARMIN_AUTH_MODE`、`GARMIN_REGION` 也可在「Settings → Build → Build variables and secrets」设置同名变量，脚本会将它们写入此次部署配置：
 
-| 名称               | 值                                                                                                                                       |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `APP_URL`          | 保留 `http://localhost:8787` 默认值时，自动生成 `https://Worker名称.账户子域名.workers.dev`；自定义域名则填写实际 HTTPS origin，无子路径 |
-| `PROVIDER_KEY_VERSION` | 保持默认 `1`；这是 Garmin token 加密密钥版本号，仅按密钥轮换流程才递增，不是 Garmin API 或应用版本 |
-| `GARMIN_AUTH_MODE` | 默认 `credentials`，或改为 `personal_api`                                                                                                |
-| `GARMIN_REGION`    | 默认 `CN`，国际区账户改为 `GLOBAL`                                                                                                       |
+| 名称                   | 值                                                                                                                                       |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_URL`              | 保留 `http://localhost:8787` 默认值时，自动生成 `https://Worker名称.账户子域名.workers.dev`；自定义域名则填写实际 HTTPS origin，无子路径 |
+| `PROVIDER_KEY_VERSION` | 保持默认 `1`；这是 Garmin token 加密密钥版本号，仅按密钥轮换流程才递增，不是 Garmin API 或应用版本                                       |
+| `GARMIN_AUTH_MODE`     | 默认 `credentials`，或改为 `personal_api`                                                                                                |
+| `GARMIN_REGION`        | 默认 `CN`，国际区账户改为 `GLOBAL`                                                                                                       |
 
 日期统计与展示的时区固定为内置 `Asia/Shanghai`，活动轨迹使用内置 OSM 默认底图 `https://tile.openstreetmap.org/{z}/{x}/{y}.png`；Cloudflare 部署页无需填写 `APP_TIMEZONE` 或 `OSM_TILE_URL`，也不通过环境变量覆盖它们。
 
@@ -68,7 +68,7 @@ Cloudflare 模板从 `.dev.vars.example` 读取 Garmin Secret 提示。按 `GARM
 
 云端流程包括：**安装依赖及构建 → 准备 D1/R2 和正式 APP_URL → 验证配置、准备并保留内部 Secret → 对远程 DB 应用迁移并发布 Worker**。平台已创建资源时直接确认和复用，后续重建也使用相同资源。准备、权限检查或迁移失败会停止发布；修正控制台配置后重试。
 
-部署日志出现 `Deployment resources ready. APP_URL=...` 时可确认最终地址。首次打开该地址，设置名字、邮箱和至少 12 个字符的密码创建唯一 Owner，**无需 bootstrap key 或其他初始化密钥**。登录后仍需在设置页连接 Garmin、完成 MFA（如有）并同步，再配置下方的 MCP 客户端。自定义域名需要另外完成 Worker 域名绑定，自动准备不会管理 DNS。
+部署日志出现 `Deployment resources ready. APP_URL=...` 时可确认最终地址。首次打开该地址，设置名字、邮箱和至少 8 个字符的密码创建唯一 Owner，**无需 bootstrap key 或其他初始化密钥**。登录后仍需在设置页连接 Garmin、完成 MFA（如有）并同步，再配置下方的 MCP 客户端。自定义域名需要另外完成 Worker 域名绑定，自动准备不会管理 DNS。
 
 **首访抢占风险：未初始化实例没有部署者身份校验，任何能访问创建页面的人都可能先创建 Owner。** 部署完成后立即初始化，在此之前不要分享 URL；需要更强保证时，在外围限制访问并覆盖 workers.dev、自定义域名等全部入口。Origin 校验和限流不能消除抢占风险。Owner 创建成功后，永久初始化标志和单用户约束会关闭后续创建，恢复走部署者维护流程。
 
@@ -101,7 +101,7 @@ pnpm secrets:local
 
 此命令在根目录生成 `.dev.vars`，包含两个独立随机值：`BETTER_AUTH_SECRET`（应用认证）、`PROVIDER_ENCRYPTION_KEY`（Garmin token 加密）；首次创建 Owner 不需要初始化密钥。脚本请求设置文件权限 0600，不输出密钥；Windows 上还需依靠文件 ACL 控制访问。若文件已存在，脚本会拒绝覆盖，请直接编辑现有文件；不要复制空模板覆盖已生成的值，也不要提交或在聊天中发送 `.dev.vars`。
 
-编辑根目录 `wrangler.jsonc` 的 `vars`：
+在已忽略的 `.dev.vars` 中按需追加以下本地变量，覆盖公共模板的默认值：
 
 | 配置项             | 本地配置                                                                 |
 | ------------------ | ------------------------------------------------------------------------ |
@@ -139,8 +139,8 @@ pnpm dev
 
 ### 4. 创建 Owner 并完成首次同步
 
-1. 打开 [本地应用](http://localhost:8787)，首次进入会显示「创建你的空间」。
-2. 设置名字、登录邮箱和至少 12 个字符的密码，无需初始化密钥。此账户是本应用唯一 Owner，与 Garmin 登录凭据独立；任何能访问未初始化实例的人均可抢先创建，尤其不要在初始化前将本地服务暴露到公网。
+1. 打开 [本地应用](http://localhost:8787)，首次进入会显示「创建账户」。
+2. 设置名字、登录邮箱和至少 8 个字符的密码，无需初始化密钥。此账户是本应用唯一 Owner，与 Garmin 登录凭据独立；任何能访问未初始化实例的人均可抢先创建，尤其不要在初始化前将本地服务暴露到公网。
 3. 创建后使用刚设置的邮箱和密码登录。进入「设置 → Garmin 连接」连接账号；若提示 MFA，在页面提交本次验证码。
 4. 在设置页发起同步，查看「同步记录」中的状态，再到总览和运动记录页检查数据。先验证最近数据，再按需补录历史；Personal API 模式不支持训练同步，相关指标可能为空，详见[同步与存储](docs/self-hosting.md#同步与存储)。
 
@@ -155,6 +155,8 @@ node scripts/generate-auth-schema.mjs --check
 ```
 
 ## 连接 AI 客户端
+
+当前提供 11 个 MCP 工具，完整名称、用途、参数、权限和返回格式见 [MCP 工具清单](docs/mcp.md)。
 
 在支持远程 MCP 的客户端添加 `https://你的域名/mcp`，按 OAuth 登录并选择权限。应用名称是客户端自报信息；授权页同时显示 client ID 和回调目的地。也可在 Web 的「MCP 服务 → PAT Key」创建个人访问密钥，在客户端的 PAT_key / Bearer Token 配置中填写（请求头 `Authorization: Bearer <PAT_key>`）。密钥仅显示一次，可选择权限和有效期、随时撤销；与 OAuth 共用连接地址。
 
@@ -178,65 +180,65 @@ node scripts/generate-auth-schema.mjs --check
 
 本节介绍 **CLI 手动部署**，与按钮的云端部署是两条路径。手动部署也无需先生成本地 `.dev.vars`、初始化本地数据库或启动 `pnpm dev`；直接完成以下生产配置即可。
 
-### 1. 登录并创建独立资源
+### 1. 登录并创建实例配置
 
 ```sh
 pnpm exec wrangler login
 pnpm exec wrangler whoami
-pnpm exec wrangler d1 create cf-garmin-mcp
-pnpm exec wrangler r2 bucket create cf-garmin-mcp-fit
+pnpm deploy:config
 ```
 
-按浏览器提示授权，使用 `whoami` 确认当前 Cloudflare 账户。保存创建 D1 时返回的 `database_id`。R2 Bucket 保持私有，不启用公共访问。
+按浏览器提示授权，使用 `whoami` 确认当前 Cloudflare 账户。`deploy:config` 仅在文件缺失时从公共模板创建 `wrangler.local.jsonc`，不联网、不创建资源，也不覆盖已有实例配置。此文件已加入 `.gitignore`；账户 ID、域名和资源 ID 都放在这里，`wrangler.jsonc` 保持通用模板。D1/R2 会在部署时自动查找或创建；R2 保持私有，不启用公共访问。
 
 ### 2. 填写生产配置
 
-编辑根目录 `wrangler.jsonc`，保留现有绑定和迁移配置，仅按部署目标调整：
+编辑根目录 `wrangler.local.jsonc`，保留现有绑定和迁移配置，仅按部署目标调整：
 
-| 配置位置                                       | 要填写的值                                                                                             |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `name`                                         | Worker 名称，默认 `cf-garmin-mcp`                                                                      |
-| `d1_databases[0].database_id`                  | 上一步返回的真实 D1 UUID，不能保留全零占位值                                                           |
-| `d1_databases[0].database_name`                | 刚创建的数据库名称                                                                                     |
-| `r2_buckets[0].bucket_name`                    | 刚创建的私有 Bucket 名称                                                                               |
-| `vars.APP_URL` | 保留默认 `http://localhost:8787`，prepare 自动生成正式 workers.dev 地址；仅自定义域名时改为实际 HTTPS origin，无子路径 |
-| `vars.PROVIDER_KEY_VERSION` | 保留默认 `1`，仅轮换 Garmin token 加密密钥时按维护流程递增 |
-| `vars.GARMIN_AUTH_MODE` / `vars.GARMIN_REGION` | 与所选凭据、Garmin 账户区域一致                                                                        |
+| 配置位置                                       | 要填写的值                                                                                                             |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `name`                                         | Worker 名称，默认 `cf-garmin-mcp`                                                                                      |
+| `d1_databases[0].database_id`                  | 新实例保留全零占位值，由部署准备自动解析；已有实例填写真实 D1 UUID                                                     |
+| `d1_databases[0].database_name`                | 此实例专用数据库名称                                                                                                   |
+| `r2_buckets[0].bucket_name`                    | 此实例专用私有 Bucket 名称                                                                                             |
+| `vars.APP_URL`                                 | 保留默认 `http://localhost:8787`，prepare 自动生成正式 workers.dev 地址；仅自定义域名时改为实际 HTTPS origin，无子路径 |
+| `vars.PROVIDER_KEY_VERSION`                    | 保留默认 `1`，仅轮换 Garmin token 加密密钥时按维护流程递增                                                             |
+| `vars.GARMIN_AUTH_MODE` / `vars.GARMIN_REGION` | 与所选凭据、Garmin 账户区域一致                                                                                        |
 
 默认配置已启用 `workers_dev`，可直接使用上述 Worker 名称与账户子域名组成的地址；若使用自定义域名，还需在 Cloudflare 配置对应 Worker 的域名绑定，并将 `APP_URL` 设为该地址。资源名称冲突时使用新名称，并同步更新配置；不要更改代码依赖的 `DB`、`FIT_BUCKET` 等 binding 名。
 
 ### 3. 配置部署凭据和 Garmin Secret
 
-内部 `BETTER_AUTH_SECRET` 和 `PROVIDER_ENCRYPTION_KEY` 由 Cloudflare 部署脚本按缺失创建并作为 Worker Secret 持久保存，后续部署复用已有值；不需要手动生成或上传，也不需要 `BOOTSTRAP_SECRET`。准备好目标账户的 `CLOUDFLARE_ACCOUNT_ID` 和具有上述权限的 `CLOUDFLARE_API_TOKEN`，供脚本调用 Cloudflare API；不要将部署 Token 写入普通 vars 或提交到 Git。`.dev.vars` 只供本地使用，不会随部署自动上传。
+内部 `BETTER_AUTH_SECRET` 和 `PROVIDER_ENCRYPTION_KEY` 由 Cloudflare 部署脚本按缺失创建并作为 Worker Secret 持久保存，后续部署复用已有值；不需要手动生成或上传，也不需要 `BOOTSTRAP_SECRET`。本地 CLI 自动复用 `pnpm exec wrangler login` 的登录态；只有一个账户时自动识别账户 ID，无需额外创建 API Token。有多个账户时，通过 `CLOUDFLARE_ACCOUNT_ID` 或 `wrangler.local.jsonc` 的 `account_id` 指定目标。Workers Builds / CI 仍必须显式配置账户 ID 和具有上述权限的 `CLOUDFLARE_API_TOKEN`；不要将部署 Token 写入普通 vars 或提交到 Git。`.dev.vars` 只供本地使用，不会随部署自动上传。
 
 再按 `GARMIN_AUTH_MODE` 上传**一组** Garmin 凭据。`credentials` 模式：
 
 ```sh
-pnpm exec wrangler secret put GARMIN_EMAIL
-pnpm exec wrangler secret put GARMIN_PASSWORD
+pnpm exec wrangler secret put GARMIN_EMAIL --config wrangler.local.jsonc
+pnpm exec wrangler secret put GARMIN_PASSWORD --config wrangler.local.jsonc
 ```
 
 或 `personal_api` 模式：
 
 ```sh
-pnpm exec wrangler secret put GARMIN_PERSONAL_API_KEY
+pnpm exec wrangler secret put GARMIN_PERSONAL_API_KEY --config wrangler.local.jsonc
 ```
 
-如果以后切换模式，先用 `pnpm exec wrangler secret delete <旧Secret名称>` 删除旧模式的 Garmin 凭据，再上传新模式凭据，避免两组同时存在。
+如果以后切换模式，先用 `pnpm exec wrangler secret delete <旧Secret名称> --config wrangler.local.jsonc` 删除旧模式的 Garmin 凭据，再上传新模式凭据，避免两组同时存在。
 
 ### 4. 构建、迁移并发布
 
 ```sh
-pnpm validate:deploy
 pnpm build
 pnpm run deploy
 ```
 
-`validate:deploy` 检查生产 URL、D1 UUID、R2 名称和 Garmin 模式/区域；日期口径固定为内置 `Asia/Shanghai`，地图使用内置 OSM 默认底图，无需配置时区或瓦片地址；它不验证远程 Secret 是否齐全。`build` 构建 Vue 并执行 Worker dry-run，不上传。`pnpm run deploy` 负责准备并持久保存内部 Secret；Workers Builds 与本地 CLI 均会先自动准备或复用 D1/R2 资源，再验证配置、对远程 **DB binding** 应用迁移并发布 Worker。设置好 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN` 后，本地也可先执行 `pnpm deploy:prepare` 自动准备 D1/R2。无需另外手动执行远程迁移。当前独立 Cloudflare 账户部署和 Workflows 实际创建仍待验收，状态见[验收记录](docs/implementation.md)。
+`build` 构建 Vue 并执行 Worker dry-run，不上传。`pnpm run deploy` 自动复用本地 Wrangler 登录态，先准备或复用 D1/R2 和内部 Secret，再校验配置、对远程 **DB binding** 应用迁移并发布 Worker。也可先运行 `pnpm deploy:prepare`，只完成认证与资源准备；`pnpm validate:deploy` 可在准备后单独检查配置。无需另外手动执行远程迁移，也不要求 Git commit 或 push；部署使用当前本地文件，包括未提交的修改。日期口径固定为内置 `Asia/Shanghai`，地图使用内置 OSM 默认底图，无需配置时区或瓦片地址。当前独立 Cloudflare 账户部署和 Workflows 实际创建仍待验收，状态见[验收记录](docs/implementation.md)。
+
+准备结果只写入 `wrangler.local.jsonc`，远程迁移和发布均显式使用 `--config wrangler.local.jsonc`；本地开发和测试仍使用公共模板及 `.dev.vars`。远程备份、恢复和 Owner 密码重置也使用实例配置，缺失时直接报错，不回退到模板。升级后若公共模板增加绑定或迁移配置，需同步到已有实例配置；部署不会覆盖你的完整本地配置。
 
 ### 5. 初始化并验证线上实例
 
-部署完成后立即打开 `APP_URL`，以名字、邮箱和至少 12 个字符的密码创建唯一 Owner，无需初始化密钥。初始化前不要分享地址，任何可访问者都可能抢占；必要时对全部入口加外围访问限制。重新登录后在设置页连接 Garmin、完成 MFA（如有）并发起同步。确认登录、退出和同步记录正常，再按上方「连接 AI 客户端」配置 `APP_URL` + `/mcp` 并验证所授权的数据可读。
+部署完成后立即打开 `APP_URL`，以名字、邮箱和至少 8 个字符的密码创建唯一 Owner，无需初始化密钥。初始化前不要分享地址，任何可访问者都可能抢占；必要时对全部入口加外围访问限制。重新登录后在设置页连接 Garmin、完成 MFA（如有）并发起同步。确认登录、退出和同步记录正常，再按上方「连接 AI 客户端」配置 `APP_URL` + `/mcp` 并验证所授权的数据可读。
 
 D1 初始化标志会永久阻止重复创建 Owner；后续账户恢复使用[安全与恢复](docs/security.md)中的维护流程。如果再回到本地开发，先将 `vars.APP_URL` 改回 `http://localhost:8787`。
 
@@ -259,7 +261,8 @@ packages/shared/         Zod 与 API 类型
 scripts/                 Secret、迁移、部署校验、恢复、备份
 tests/                  合成数据和 Workers 集成测试（无真实凭据）
  docs/                   架构、部署、安全与验收
-wrangler.jsonc           唯一部署入口及 D1/R2/DO/Workflow/Cron/Assets 绑定
+wrangler.jsonc           公共模板及 D1/R2/DO/Workflow/Cron/Assets 绑定
+wrangler.local.jsonc     实例配置，由脚本生成、已忽略；远程操作统一使用
 ```
 
 ## License

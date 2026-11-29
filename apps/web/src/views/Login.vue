@@ -58,13 +58,8 @@ async function submit() {
 <template>
   <div class="auth-page">
     <section class="auth-story">
-      <div class="brand">
-        <span class="brand-symbol"><Icon name="pulse" :size="28" /></span>Garmin
-        / personal
-      </div>
-      <span class="eyebrow">A SPACE FOR YOUR EVERYDAY</span>
+      <div class="brand">CF-Garmin-MCP</div>
       <h1>每一步，<br />都值得被看见。</h1>
-      <p>把运动、恢复与日常的节奏，<br />收进一个只属于你的空间。</p>
       <div class="story-line" aria-hidden="true">
         <svg viewBox="0 0 500 130">
           <path
@@ -77,11 +72,7 @@ async function submit() {
       <div class="auth-form">
         <h2>
           {{
-            !session.ready
-              ? "连接你的空间"
-              : setup
-                ? "创建你的空间"
-                : "欢迎回来"
+            !session.ready ? "连接你的空间" : setup ? "创建账户" : "欢迎回来"
           }}
         </h2>
         <p>
@@ -89,7 +80,7 @@ async function submit() {
             !session.ready
               ? "服务暂时不可用，请确认部署配置后重试。"
               : setup
-                ? "设置唯一 Owner 的邮箱和密码，无需初始化 Key。部署后请立即创建账户，首个完成创建的访问者将成为 Owner。"
+                ? "当前未初始化账户，首次创建的账户即为管理员账户"
                 : "登录后，继续探索你的运动与健康。"
           }}
         </p>
@@ -117,9 +108,9 @@ async function submit() {
                 type="password"
                 :autocomplete="setup ? 'new-password' : 'current-password'"
                 required
-                :minlength="setup ? 12 : undefined"
+                :minlength="setup ? 8 : undefined"
                 maxlength="128"
-              /><small v-if="setup">至少 12 个字符。</small></label
+              /><small v-if="setup">至少 8 个字符。</small></label
             ></template
           >
           <p v-if="session.error" class="form-message error-text" role="alert">

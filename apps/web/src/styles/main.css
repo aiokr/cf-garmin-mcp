@@ -46,7 +46,7 @@
   background: var(--background-1);
   color: var(--text-1);
   border: 1px solid var(--border-1);
-  border-radius: 12px;
+  border-radius: var(--radius);
   box-shadow: 0 8px 30px rgb(0 0 0 / 12%);
   pointer-events: auto;
 }
@@ -202,7 +202,7 @@ html {
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--primary-50);
   color: var(--primary-600);
 }
@@ -228,7 +228,7 @@ html {
   gap: 10px;
   min-height: 38px;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   color: var(--text-2);
   font-size: 13px;
 }
@@ -247,7 +247,7 @@ html {
   padding: 20px 14px;
   margin: 0 0 24px;
   border: 1px solid var(--border-1);
-  border-radius: 10px;
+  border-radius: var(--radius);
 }
 .privacy-note svg {
   color: var(--primary-500);
@@ -354,7 +354,7 @@ html {
   height: 32px;
   display: grid;
   place-items: center;
-  border-radius: 7px;
+  border-radius: var(--radius);
 }
 .icon-button:hover {
   background: var(--list-hover);
@@ -401,7 +401,7 @@ h1 {
   align-items: center;
   gap: 9px;
   border: 1px solid var(--border-1);
-  border-radius: 7px;
+  border-radius: var(--radius);
   padding: 9px 12px;
   font-size: 11px;
   color: var(--text-2);
@@ -415,7 +415,7 @@ h1 {
   gap: 18px;
   border: 1px solid var(--primary-100);
   background: linear-gradient(105deg, var(--primary-50), var(--background-1));
-  border-radius: 12px;
+  border-radius: var(--radius);
   padding: 23px 25px;
   margin-bottom: 25px;
 }
@@ -426,7 +426,7 @@ h1 {
   color: var(--primary-500);
   height: 48px;
   width: 48px;
-  border-radius: 14px;
+  border-radius: var(--radius);
 }
 .welcome-banner .eyebrow {
   font-size: 9px;
@@ -452,7 +452,7 @@ h1 {
   justify-content: center;
   gap: 12px;
   padding: 10px 15px;
-  border-radius: 7px;
+  border-radius: var(--radius);
   font-size: 11px;
   font-weight: 550;
   border: 1px solid var(--border-1);
@@ -490,7 +490,7 @@ h1 {
 }
 .metric-card {
   border: 1px solid var(--border-1);
-  border-radius: 11px;
+  border-radius: var(--radius);
   padding: 18px 20px;
 }
 .metric-top {
@@ -503,7 +503,7 @@ h1 {
 .metric-icon {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   display: grid;
   place-items: center;
 }
@@ -548,7 +548,7 @@ h1 {
 }
 .panel {
   border: 1px solid var(--border-1);
-  border-radius: 11px;
+  border-radius: var(--radius);
 }
 .panel-heading {
   display: flex;
@@ -580,7 +580,7 @@ h1 {
 .empty-icon {
   color: var(--primary-500);
   background: var(--background-2);
-  border-radius: 14px;
+  border-radius: var(--radius);
   width: 52px;
   height: 52px;
   display: grid;
@@ -681,7 +681,7 @@ h1 {
   display: flex;
   align-items: center;
   gap: 12px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--info-bg);
   color: var(--info-text);
   padding: 14px 18px;
@@ -709,7 +709,7 @@ input {
   border: 1px solid var(--border-1);
   background: var(--input);
   color: var(--text-1);
-  border-radius: 7px;
+  border-radius: var(--radius);
   padding: 11px 13px;
   width: 100%;
   outline: none;
@@ -723,7 +723,7 @@ input:focus {
   font-size: 12px;
   padding: 10px 12px;
   margin: 8px 0 15px;
-  border-radius: 6px;
+  border-radius: var(--radius);
 }
 .error-text {
   color: var(--danger-text);
@@ -1037,6 +1037,9 @@ input:focus {
   gap: 22px;
   margin-bottom: 24px;
 }
+.trend-grid > .panel {
+  min-width: 0;
+}
 .table-scroll {
   overflow-x: auto;
   width: 100%;
@@ -1146,7 +1149,7 @@ select {
   color: var(--text-1);
   background: var(--input);
   border: 1px solid var(--border-1);
-  border-radius: 7px;
+  border-radius: var(--radius);
   padding: 11px 13px;
 }
 .load-more {
@@ -1244,7 +1247,7 @@ select {
   margin: 10px 0;
 }
 .scope-chips span {
-  border-radius: 4px;
+  border-radius: var(--radius);
   padding: 2px 6px;
   background: var(--background-2);
   font-size: 9px;

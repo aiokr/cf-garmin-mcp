@@ -7,7 +7,7 @@ process.umask(0o077);
 const target = options();
 if (!target.from) throw new Error("Specify --from backup-directory");
 const directory = resolve(target.from);
-const { bucket } = configuration();
+const { bucket } = configuration(target);
 const manifest = JSON.parse(
   readFileSync(join(directory, "manifest.json"), "utf8"),
 );

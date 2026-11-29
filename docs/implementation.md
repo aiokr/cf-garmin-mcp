@@ -18,7 +18,7 @@
 
 覆盖：匿名拒绝、Origin 校验、注册关闭、并发 bootstrap 唯一性、会话 Cookie、密码更新/旧会话失效、持久化限速；双模式/两区路由、MFA/CAPTCHA 停止、Retry-After、加密 AAD/轮换、并发续期一次、解绑拒绝；重复/迟到活动、字段缺失、FIT CRC/ZIP/单位/分段、R2 失败、D1 索引失败后孤儿恢复；真实 Workflow 防重和失败不推进游标；两个模拟 OAuth 客户端的完整注册/PKCE/consent/token/MCP、越权拒绝、错误 audience、过期和独立撤销。
 
-认证表迁移 0001/0004 由锁定 Better Auth 官方 getMigrations API 生成；schema check 对全部已提交迁移检查漂移。
+认证表最初由锁定 Better Auth 官方 getMigrations API 生成，现已随其他数据库结构压缩到 `20261129-001.sql` 初始化基线；schema check 对当前完整迁移集检查漂移。
 
 本地 D1 全量迁移、备份导出、空目标恢复已验证；本轮 CLI 备份包含 0 个 FIT。FIT/R2 内容验证和故障恢复由 Workers 测试中的合成文件覆盖，未声称远程全量恢复完成。
 

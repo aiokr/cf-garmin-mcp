@@ -101,9 +101,9 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
       } else if (run.stream === "files") {
         const files = await step.do("pending-files", () =>
           this.env.DB.prepare(
-            "SELECT f.activity_id FROM activity_files f JOIN activities a ON a.id=f.activity_id WHERE a.connection_id=? AND f.status<>'ready' ORDER BY a.start_time_utc DESC LIMIT 200",
+            "SELECT f.activity_id FROM activity_files f JOIN activities a ON a.id=f.activity_id JOIN provider_connections c ON c.id=a.connection_id WHERE c.user_id=? AND f.status<>'ready' ORDER BY a.start_time_utc DESC LIMIT 200",
           )
-            .bind(row.id)
+            .bind(row.user_id)
             .all<{ activity_id: string }>()
             .then((result) => result.results),
         );
@@ -135,9 +135,9 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
         }
         const remaining = await step.do("remaining-files", () =>
           this.env.DB.prepare(
-            "SELECT count(*) n FROM activity_files f JOIN activities a ON a.id=f.activity_id WHERE a.connection_id=? AND f.status<>'ready'",
+            "SELECT count(*) n FROM activity_files f JOIN activities a ON a.id=f.activity_id JOIN provider_connections c ON c.id=a.connection_id WHERE c.user_id=? AND f.status<>'ready'",
           )
-            .bind(row.id)
+            .bind(row.user_id)
             .first<{ n: number }>(),
         );
         partial ||= Boolean(remaining?.n);

@@ -5,6 +5,7 @@ import { readProvider, type Connection } from "../durable-objects/garmin-auth";
 import {
   mapActivity,
   mapHealth,
+  mapStress,
   mapTraining,
   object,
   text,
@@ -120,13 +121,13 @@ export async function syncActivityPage(
   for (const value of raw) {
     const activity = mapActivity(value, APP_TIMEZONE);
     if (!activity) throw new ServiceError("INVALID_ACTIVITY_RESPONSE", 502);
-    const id = `${row.id}_${activity.external_activity_id}`;
+    const id = activity.external_activity_id;
     const hash = await sha256(JSON.stringify(activity));
     const now = new Date().toISOString();
     const previous = await env.DB.prepare(
-      "SELECT source_hash FROM activities WHERE id=? AND connection_id=?",
+      "SELECT a.source_hash FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE a.id=? AND c.user_id=?",
     )
-      .bind(id, row.id)
+      .bind(id, row.user_id)
       .first<{ source_hash: string }>();
     const fields = Object.keys(activity);
     const values = Object.values(activity);
@@ -137,7 +138,7 @@ export async function syncActivityPage(
         .fill("?")
         .join(
           ",",
-        )}) ON CONFLICT(connection_id,external_activity_id) DO UPDATE SET ${fields
+        )}) ON CONFLICT(id) DO UPDATE SET connection_id=excluded.connection_id,${fields
         .filter((field) => field !== "external_activity_id")
         .map((field) => `${field}=excluded.${field}`)
         .join(
@@ -170,15 +171,15 @@ export async function archiveActivity(
   activityId: string,
 ): Promise<void> {
   const activity = await env.DB.prepare(
-    "SELECT external_activity_id FROM activities WHERE id=? AND connection_id=?",
+    "SELECT a.id FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE a.id=? AND c.user_id=?",
   )
-    .bind(activityId, row.id)
-    .first<{ external_activity_id: string }>();
+    .bind(activityId, row.user_id)
+    .first<{ id: string }>();
   if (!activity) throw new ServiceError("NOT_FOUND", 404);
   try {
     const bytes = extractFit(
       await readProvider<Uint8Array<ArrayBuffer>>(env, row, "file", {
-        id: activity.external_activity_id,
+        id: activity.id,
       }),
       Math.min(Number(env.MAX_FIT_BYTES) || 16_777_216, 33_554_432),
     );
@@ -186,7 +187,7 @@ export async function archiveActivity(
     // so an edited activity never silently changes the old object's identity.
     await parseFit(bytes, 10);
     const hash = await sha256(bytes);
-    const key = `health/${row.user_id}/${row.id}/activities/${activity.external_activity_id}/${hash}.fit`;
+    const key = `health/${row.user_id}/activities/${activity.id}/${hash}.fit`;
     await env.FIT_BUCKET.put(key, bytes, {
       httpMetadata: { contentType: "application/octet-stream" },
       customMetadata: { sha256: hash },
@@ -311,22 +312,38 @@ export async function syncHealthDay(env: Env, row: Connection, date: string) {
   const summary = await optionalData(env, row, "health", date);
   const sleep = await optionalData(env, row, "sleep", date);
   const hrv = await optionalData(env, row, "hrv", date);
+  const stress = await optionalData(env, row, "stress", date);
   return saveDaily(
     env,
     "daily_health",
     row,
     date,
-    mapHealth(summary.data, sleep.data, hrv.data),
-    { summary: summary.status, sleep: sleep.status, hrv: hrv.status },
+    {
+      ...mapHealth(summary.data, sleep.data, hrv.data),
+      ...mapStress(stress.data),
+    },
+    {
+      summary: summary.status,
+      sleep: sleep.status,
+      hrv: hrv.status,
+      stress: stress.status,
+    },
     {
       steps: "summary",
       resting_hr: "summary",
       stress: "summary",
+      stress_min: "stress",
+      stress_max: "stress",
       body_battery: "summary",
+      body_battery_min: "summary",
+      body_battery_max: "summary",
       distance_m: "summary",
       sleep_seconds: "sleep",
       sleep_score: "sleep",
       hrv: "hrv",
+      hrv_weekly_avg: "hrv",
+      hrv_baseline_low: "hrv",
+      hrv_baseline_high: "hrv",
     },
   );
 }
@@ -345,6 +362,8 @@ export async function syncTrainingDay(env: Env, row: Connection, date: string) {
       vo2max: "vo2",
       readiness: "readiness",
       training_load: "status",
+      training_load_optimal_low: "status",
+      training_load_optimal_high: "status",
       training_status: "status",
     },
   );

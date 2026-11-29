@@ -60,6 +60,26 @@ const nonNegative = (value: unknown): number | null => {
   return result !== null && result >= 0 ? result : null;
 };
 
+const score = (value: unknown): number | null => {
+  const result = nonNegative(value);
+  return result !== null && result <= 100 ? result : null;
+};
+
+export function mapStress(raw: unknown) {
+  const stress = object(raw);
+  const values = Array.isArray(stress.stressValuesArray)
+    ? stress.stressValuesArray
+        .map((row) => score(Array.isArray(row) ? row[1] : null))
+        .filter((value): value is number => value !== null)
+    : [];
+  return {
+    stress_min: values.length ? Math.min(...values) : null,
+    stress_max: values.length
+      ? Math.max(...values)
+      : score(stress.maxStressLevel),
+  };
+}
+
 export function mapHealth(summary: unknown, sleep: unknown, hrv: unknown) {
   const daily = object(summary);
   const sleeping = Array.isArray(sleep)
@@ -74,8 +94,13 @@ export function mapHealth(summary: unknown, sleep: unknown, hrv: unknown) {
       nested(sleeping, "sleepScores", "overall", "value"),
     ),
     hrv: nonNegative(hr.lastNightAvg),
-    stress: nonNegative(daily.averageStressLevel),
-    body_battery: nonNegative(daily.bodyBatteryHighestValue),
+    hrv_weekly_avg: nonNegative(hr.weeklyAvg),
+    hrv_baseline_low: nonNegative(nested(hr, "baseline", "balancedLow")),
+    hrv_baseline_high: nonNegative(nested(hr, "baseline", "balancedUpper")),
+    stress: score(daily.averageStressLevel),
+    body_battery: score(daily.bodyBatteryHighestValue),
+    body_battery_min: score(daily.bodyBatteryLowestValue),
+    body_battery_max: score(daily.bodyBatteryHighestValue),
     distance_m: nonNegative(daily.totalDistanceMeters),
   };
 }
@@ -86,6 +111,8 @@ export function mapTraining(status: unknown, vo2: unknown, readiness: unknown) {
     nested(status, "mostRecentTrainingStatus", "latestTrainingStatusData"),
   );
   const training = firstObject(Object.values(values));
+  const acute = object(training.acuteTrainingLoadDTO);
+  const acuteLoad = nonNegative(acute.dailyTrainingLoadAcute);
   return {
     vo2max: nonNegative(
       nested(metrics, "generic", "vo2MaxPreciseValue") ??
@@ -93,9 +120,17 @@ export function mapTraining(status: unknown, vo2: unknown, readiness: unknown) {
         metrics.vo2MaxValue,
     ),
     readiness: nonNegative(ready.score),
-    training_load: nonNegative(
-      nested(training, "acuteTrainingLoadDTO", "dailyTrainingLoadAcute") ??
-        training.weeklyTrainingLoad,
+    training_load: acuteLoad ?? nonNegative(training.weeklyTrainingLoad),
+    // Keep the bounds in the same load model as the displayed measurement.
+    training_load_optimal_low: nonNegative(
+      acuteLoad !== null
+        ? acute.minTrainingLoadChronic
+        : training.loadTunnelMin,
+    ),
+    training_load_optimal_high: nonNegative(
+      acuteLoad !== null
+        ? acute.maxTrainingLoadChronic
+        : training.loadTunnelMax,
     ),
     training_status:
       text(training.trainingStatusFeedbackPhrase) ||

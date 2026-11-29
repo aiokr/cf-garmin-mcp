@@ -9,6 +9,7 @@ export type ProviderOperation =
   | "activities"
   | "activity"
   | "health"
+  | "stress"
   | "sleep"
   | "hrv"
   | "training"
@@ -56,6 +57,7 @@ export async function providerRequest(
         ? "/sleep-service/sleep/dailySleepSummariesByDate"
         : `/wellness-service/wellness/dailySleepData/${user}`,
     hrv: `/hrv-service/hrv/${date}`,
+    stress: `/wellness-service/wellness/dailyStress/${date}`,
     training: `/metrics-service/metrics/trainingstatus/aggregated/${date}`,
     vo2max: `/metrics-service/metrics/maxmet/daily/${date}/${date}`,
     readiness: `/metrics-service/metrics/trainingreadiness/${date}`,

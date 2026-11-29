@@ -32,7 +32,7 @@ OAuth token 交换/刷新与撤销串行化，撤销只清除指定 Owner/client
 
 仅有 Cloudflare 部署/数据库权限的人可操作。先进入维护状态阻止新登录，并备份数据库；脚本先清除现有 Owner 会话，再更新密码，维护期间不要允许并发登录。它不重新开放 bootstrap 或注册。
 
-在权限 0600 的本地临时 JSON 文件写入 `{ "password": "至少12字符的新密码" }`，不要在命令参数、聊天或 shell 历史中写密码：
+在权限 0600 的本地临时 JSON 文件写入 `{ "password": "至少8字符的新密码" }`，不要在命令参数、聊天或 shell 历史中写密码：
 
 ```sh
 pnpm owner:recover --local < /private/tmp/protected-password.json

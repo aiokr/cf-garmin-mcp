@@ -152,7 +152,7 @@ describe.sequential("OAuth PKCE, independent clients and stateless MCP", () => {
     expect(list.status, await list.clone().text()).toBe(200);
     const data = await list.json<{ result: { tools: { name: string }[] } }>();
     expect(data.result.tools.map((tool) => tool.name)).toContain(
-      "get_activities",
+      "query_activities",
     );
     expect(data.result.tools.map((tool) => tool.name)).not.toContain(
       "get_activity_track",

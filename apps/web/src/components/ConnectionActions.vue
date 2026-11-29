@@ -90,7 +90,7 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", outside));
   z-index: 50;
   min-width: 180px;
   padding: 4px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--background-1);
   box-shadow: 0 4px 20px rgb(0 0 0 / 14%);
 }
@@ -101,7 +101,7 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", outside));
   width: 100%;
   padding: 0 12px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius);
   background: var(--danger-bg);
   color: var(--danger);
   font-size: 12px;

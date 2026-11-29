@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
-import { useConnections } from "../stores/connections";
 import { useToasts } from "../stores/toasts";
 import { Button } from "base-ui-vue";
 import { api } from "../api";
@@ -9,12 +7,7 @@ import type { ActivitySummary } from "../../../../packages/shared/src";
 import ActivityTable from "../components/ActivityTable.vue";
 import EmptyState from "../components/EmptyState.vue";
 import Icon from "../components/Icon.vue";
-const connections = useConnections();
 const toasts = useToasts();
-const route = useRoute();
-const connectionId = ref(
-  typeof route.query.connectionId === "string" ? route.query.connectionId : "",
-);
 const items = ref<ActivitySummary[]>([]);
 const cursor = ref<string | null>(null);
 const loading = ref(false);
@@ -26,7 +19,6 @@ async function load(more = false) {
   loading.value = true;
   try {
     const query = new URLSearchParams({ limit: "25" });
-    if (connectionId.value) query.set("connectionId", connectionId.value);
     if (search.value) query.set("search", search.value);
     if (sport.value) query.set("sport", sport.value);
     if (start.value) query.set("start", start.value);
@@ -44,7 +36,7 @@ async function load(more = false) {
     loading.value = false;
   }
 }
-watch([search, sport, start, end, connectionId], () => {
+watch([search, sport, start, end], () => {
   cursor.value = null;
 });
 onMounted(() => load());
@@ -64,21 +56,6 @@ onMounted(() => load());
     /></Button>
   </div>
   <form class="filter-bar" @submit.prevent="load()">
-    <select
-      v-if="connections.items.length > 1"
-      v-model="connectionId"
-      aria-label="数据账号"
-      @change="load()"
-    >
-      <option value="">当前账号</option>
-      <option
-        v-for="connection in connections.items"
-        :key="connection.id"
-        :value="connection.id"
-      >
-        {{ connection.display_name || "Garmin" }} · {{ connection.region }}
-      </option>
-    </select>
     <input
       v-model="search"
       aria-label="搜索运动名称"

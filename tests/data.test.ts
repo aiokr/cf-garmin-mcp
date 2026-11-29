@@ -26,6 +26,8 @@ import {
   getActivity,
   activityDetails,
   activityPage,
+  dateRows,
+  dashboard,
 } from "../apps/worker/src/services/queries";
 import type { Connection } from "../apps/worker/src/durable-objects/garmin-auth";
 let connection: Connection;
@@ -48,7 +50,7 @@ const json = (value: unknown) =>
 beforeAll(async () => {
   const { userId } = await fixture();
   const id = crypto.randomUUID();
-  activityId = id + "_123";
+  activityId = "123";
   const encrypted = await seal(
     env,
     { userId, connectionId: id, region: "CN" },
@@ -83,6 +85,76 @@ afterEach(() => vi.restoreAllMocks());
 describe.sequential(
   "persistent history, files and recoverable Workflows",
   () => {
+    it("shows the latest valid VO2 max on rest days and outside the chart window without filling daily metrics", async () => {
+      const insert = (
+        date: string,
+        vo2max: number | null,
+        readiness: number | null = null,
+      ) =>
+        env.DB.prepare(
+          "INSERT INTO training_metrics(connection_id,local_date,vo2max,readiness,fetched_at,availability) VALUES (?,?,?,?,?,?)",
+        )
+          .bind(
+            connection.id,
+            date,
+            vo2max,
+            readiness,
+            date + "T12:00:00Z",
+            "{}",
+          )
+          .run();
+      try {
+        await insert("2026-05-01", 48.2);
+        await insert("2026-05-02", 49.6);
+        await insert("2026-06-13", -1);
+        await insert("2026-06-14", 0);
+        await insert("2026-06-15", null, 72);
+        await insert("2026-06-16", 55);
+        const trends = await dateRows(
+          env,
+          connection.user_id,
+          "training_metrics",
+          "2026-06-13",
+          "2026-06-15",
+        );
+        expect(trends.latestVo2max).toEqual({
+          value: 49.6,
+          date: "2026-05-02",
+        });
+        expect(trends.items.at(-1)).toMatchObject({
+          vo2max: null,
+          readiness: 72,
+        });
+        const overview = await dashboard(env, connection.user_id, "2026-06-15");
+        expect(overview.latestVo2max).toEqual(trends.latestVo2max);
+        expect(overview.training).toMatchObject({
+          vo2max: null,
+          readiness: 72,
+        });
+        const noDayRecord = await dashboard(
+          env,
+          connection.user_id,
+          "2026-06-12",
+        );
+        expect(noDayRecord.training).toBeNull();
+        expect(noDayRecord.latestVo2max).toEqual(trends.latestVo2max);
+        expect(
+          (await dashboard(env, connection.user_id, "2026-05-01")).latestVo2max,
+        ).toEqual({ value: 48.2, date: "2026-05-01" });
+        expect(
+          (await dashboard(env, connection.user_id, "2026-04-30")).latestVo2max,
+        ).toBeNull();
+        expect(
+          (await dashboard(env, "another-owner", "2026-06-15")).latestVo2max,
+        ).toBeNull();
+      } finally {
+        await env.DB.prepare(
+          "DELETE FROM training_metrics WHERE connection_id=? AND local_date BETWEEN '2026-05-01' AND '2026-06-16'",
+        )
+          .bind(connection.id)
+          .run();
+      }
+    });
     it("rejects unsupported Personal API training without starting a Workflow", async () => {
       await expect(
         startSync(env, connection, "training", "2026-11-25", "2026-11-25"),
@@ -323,6 +395,7 @@ describe.sequential(
             restingHeartRate: 50,
             averageStressLevel: -1,
           });
+        if (url.includes("dailyStress")) return json({ stressValuesArray: [] });
         if (url.includes("trainingreadiness")) return json([{ score: 81 }]);
         if (url.includes("maxmet"))
           return json([{ generic: { vo2MaxPreciseValue: 52.7 } }]);
@@ -332,7 +405,11 @@ describe.sequential(
               latestTrainingStatusData: {
                 device: {
                   trainingStatus: 2,
-                  acuteTrainingLoadDTO: { dailyTrainingLoadAcute: 120 },
+                  acuteTrainingLoadDTO: {
+                    dailyTrainingLoadAcute: 120,
+                    minTrainingLoadChronic: 80,
+                    maxTrainingLoadChronic: 180,
+                  },
                 },
               },
             },
@@ -355,12 +432,45 @@ describe.sequential(
           "SELECT vo2max,readiness,training_load FROM training_metrics",
         ).first(),
       ).toEqual({ vo2max: 52.7, readiness: 81, training_load: 120 });
+      const loadRange = {
+        training_load: 120,
+        training_load_optimal_low: 80,
+        training_load_optimal_high: 180,
+      };
+      const training = await dateRows(
+        env,
+        connection.user_id,
+        "training_metrics",
+        "2026-11-26",
+        "2026-11-27",
+      );
+      expect(training.items[0]).toMatchObject(loadRange);
+      expect(training.items[1]).toMatchObject({
+        missing: true,
+        training_load: null,
+        training_load_optimal_low: null,
+        training_load_optimal_high: null,
+      });
       vi.mocked(fetch).mockImplementation(
         async () => new Response("", { status: 404 }),
       );
       expect(
         (await syncHealthDay(env, connection, "2026-11-26")).unavailable,
       ).toBe(true);
+      expect(
+        (await syncTrainingDay(env, connection, "2026-11-26")).unavailable,
+      ).toBe(true);
+      expect(
+        (
+          await dateRows(
+            env,
+            connection.user_id,
+            "training_metrics",
+            "2026-11-26",
+            "2026-11-26",
+          )
+        ).items[0],
+      ).toMatchObject(loadRange);
       expect(
         await env.DB.prepare(
           "SELECT steps,sleep_seconds,hrv FROM daily_health",
@@ -376,6 +486,97 @@ describe.sequential(
             "SELECT steps,sleep_seconds,hrv FROM daily_health",
           ).first(),
         ).toEqual({ steps: 0, sleep_seconds: 28800, hrv: 55 });
+      }
+    });
+    it("persists daily ranges and Garmin HRV averages/baselines, preserving unavailable sources", async () => {
+      const date = "2026-11-22";
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes("usersummary"))
+          return json({
+            averageStressLevel: 31,
+            bodyBatteryLowestValue: 5,
+            bodyBatteryHighestValue: 87,
+          });
+        if (url.includes("dailyStress"))
+          return json({
+            stressValuesArray: [
+              [1, -1],
+              [2, 0],
+              [3, 93],
+              [4, -2],
+            ],
+          });
+        if (url.includes("hrv-service"))
+          return json({
+            hrvSummary: {
+              lastNightAvg: 52,
+              weeklyAvg: 49,
+              baseline: { balancedLow: 41, balancedUpper: 65 },
+            },
+          });
+        return new Response(null, { status: 404 });
+      });
+      try {
+        await syncHealthDay(env, connection, date);
+        const expected = {
+          stress: 31,
+          stress_min: 0,
+          stress_max: 93,
+          body_battery_min: 5,
+          body_battery_max: 87,
+          hrv: 52,
+          hrv_weekly_avg: 49,
+          hrv_baseline_low: 41,
+          hrv_baseline_high: 65,
+        };
+        const result = await dateRows(
+          env,
+          connection.user_id,
+          "daily_health",
+          date,
+          "2026-11-23",
+        );
+        expect(result.items[0]).toMatchObject(expected);
+        expect(result.items[1]).toMatchObject({
+          missing: true,
+          stress_min: null,
+          stress_max: null,
+          body_battery_min: null,
+          body_battery_max: null,
+          hrv_weekly_avg: null,
+          hrv_baseline_low: null,
+          hrv_baseline_high: null,
+        });
+        vi.mocked(fetch).mockImplementation(async (input) =>
+          String(input).includes("usersummary")
+            ? json({
+                averageStressLevel: 22,
+                bodyBatteryLowestValue: 0,
+                bodyBatteryHighestValue: 90,
+              })
+            : new Response(null, { status: 404 }),
+        );
+        await syncHealthDay(env, connection, date);
+        const updated = await dateRows(
+          env,
+          connection.user_id,
+          "daily_health",
+          date,
+          date,
+        );
+        expect(updated.items[0]).toMatchObject({
+          ...expected,
+          stress: 22,
+          body_battery_min: 0,
+          body_battery_max: 90,
+        });
+      } finally {
+        await env.DB.prepare(
+          "DELETE FROM daily_health WHERE connection_id=? AND local_date=?",
+        )
+          .bind(connection.id, date)
+          .run();
       }
     });
     it("queues and completes initial history after the recent activity window", async () => {

@@ -38,7 +38,7 @@ export const bootstrapSchema = z
       .email()
       .max(254)
       .transform((value) => value.toLowerCase()),
-    password: z.string().min(12).max(128),
+    password: z.string().min(8).max(128),
   })
   .strict();
 
@@ -55,6 +55,18 @@ export type ProviderStatus = {
   configured: boolean;
   status: "not_connected" | "configuration_error";
   code: string | null;
+};
+export type ActivityHeatmapDay = {
+  date: string;
+  count: number;
+  distanceM: number | null;
+  durationSeconds: number | null;
+};
+export type ActivityHeatmap = {
+  year: number;
+  years: number[];
+  today: string;
+  days: ActivityHeatmapDay[];
 };
 export type Dashboard = {
   date: string;
@@ -74,10 +86,14 @@ export type Dashboard = {
   activities: ActivitySummary[];
   trends: Record<string, unknown>[];
   training: Record<string, unknown> | null;
+  latestVo2max: { value: number; date: string } | null;
 };
 export type ActivitySummary = {
+  /** Original Garmin activityId, stable across connection changes. */
   id: string;
+  /** Last sync source; does not partition activity identity or queries. */
   connection_id: string;
+  /** Compatibility alias of id. */
   external_activity_id: string;
   sport_type: string;
   name: string;

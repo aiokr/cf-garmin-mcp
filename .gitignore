@@ -12,3 +12,4 @@ test-results/
 .DS_Store
 *.log
 .pnpm-store/*
+/wrangler.local.jsonc

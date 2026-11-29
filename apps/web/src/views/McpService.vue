@@ -411,7 +411,7 @@ legend {
   padding: 16px;
   background: var(--input);
   border: 1px solid var(--border-1);
-  border-radius: 6px;
+  border-radius: var(--radius);
 }
 .created-token strong {
   display: block;

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parse, printParseErrorCode } from "jsonc-parser";
+import { configPathForTarget } from "./deploy-config.mjs";
 
 export function options() {
   const args = process.argv.slice(2);
@@ -22,10 +23,10 @@ export function options() {
     throw new Error("--persist-to is local only");
   return result;
 }
-export function configuration() {
+export function configuration(target) {
   const errors = [];
   const config = parse(
-    readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"),
+    readFileSync(configPathForTarget(target.target), "utf8"),
     errors,
     { allowTrailingComma: true },
   );
@@ -49,6 +50,8 @@ export function wrangler(args, target) {
     [
       "exec",
       "wrangler",
+      "--config",
+      configPathForTarget(target.target),
       ...args,
       target.target,
       ...(target["persist-to"] ? ["--persist-to", target["persist-to"]] : []),

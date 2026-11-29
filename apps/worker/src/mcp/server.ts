@@ -10,6 +10,7 @@ import { verifyMcpToken, requireScopes, type McpPrincipal } from "../auth/mcp";
 import { ServiceError, safeCode } from "../lib/errors";
 import {
   activityPage,
+  activityTypes,
   getActivity,
   activityDetails,
   dateRows,
@@ -22,7 +23,89 @@ import {
 const period = z
   .object({ start: dateSchema.optional(), end: dateSchema.optional() })
   .strict();
-const activityId = z.object({ id: z.string().min(1).max(100) }).strict();
+const activityId = z
+  .object({
+    id: z
+      .string()
+      .regex(/^\d{1,24}$/)
+      .describe(
+        "Original Garmin activityId as a decimal string, identical to query_activities items[].id; no connection prefix.",
+      ),
+  })
+  .strict();
+const activityQuery = z
+  .object({
+    startDate: dateSchema
+      .describe(
+        "Inclusive local start date (YYYY-MM-DD); defaults to 6 days before today in Asia/Shanghai.",
+      )
+      .optional(),
+    endDate: dateSchema
+      .describe(
+        "Inclusive local end date (YYYY-MM-DD); defaults to today in Asia/Shanghai.",
+      )
+      .optional(),
+    activitiesType: z
+      .string()
+      .min(1)
+      .max(60)
+      .describe("Exact Garmin sport_type, for example running or cycling.")
+      .optional(),
+    minDistanceKm: z
+      .number()
+      .nonnegative()
+      .describe("Inclusive minimum distance in kilometres.")
+      .optional(),
+    maxDistanceKm: z
+      .number()
+      .nonnegative()
+      .describe("Inclusive maximum distance in kilometres.")
+      .optional(),
+    minDurationMinutes: z
+      .number()
+      .nonnegative()
+      .describe("Inclusive minimum duration in minutes.")
+      .optional(),
+    maxDurationMinutes: z
+      .number()
+      .nonnegative()
+      .describe("Inclusive maximum duration in minutes.")
+      .optional(),
+    maxAveragePace: z
+      .number()
+      .positive()
+      .describe(
+        "Maximum average pace in minutes per kilometre, derived from avg_speed_mps; 6 means 6:00/km or faster. Activities with missing or nonpositive speed are excluded.",
+      )
+      .optional(),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(50)
+      .default(20)
+      .describe("Number of records per page; defaults to 20, maximum 50."),
+    cursor: z
+      .string()
+      .max(2048)
+      .describe(
+        "Pass the previous nextCursor unchanged, keeping all filters unchanged.",
+      )
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (input) =>
+      input.minDistanceKm === undefined ||
+      input.maxDistanceKm === undefined ||
+      input.minDistanceKm <= input.maxDistanceKm,
+  )
+  .refine(
+    (input) =>
+      input.minDurationMinutes === undefined ||
+      input.maxDurationMinutes === undefined ||
+      input.minDurationMinutes <= input.maxDurationMinutes,
+  );
 type Tool = {
   name: string;
   description: string;
@@ -35,8 +118,8 @@ type Tool = {
 };
 
 function tools(env: Env): Tool[] {
-  const range = (input: Record<string, unknown>) => {
-    const defaults = defaultRange(env);
+  const range = (input: Record<string, unknown>, days = 30) => {
+    const defaults = defaultRange(env, days);
     const result = rangeSchema.safeParse({
       start: input.start || defaults.start,
       end: input.end || defaults.end,
@@ -77,22 +160,18 @@ function tools(env: Env): Tool[] {
       },
     },
     {
-      name: "get_activities",
+      name: "query_activities",
       description:
-        "List synchronized activity summaries with bounded cursor pagination. Distances in metres; durations in seconds.",
+        "Query synchronized activity summaries by inclusive local dates, exact activity type, distance (km), duration (minutes), and maximum average pace (minutes/km, lower is faster). All filters are combined before cursor pagination. Defaults to the last 7 calendar days including today and 20 records; maximum 50 records per page. Results contain distances in metres and durations in seconds.",
       scopes: ["activities:read"],
-      schema: period.extend({
-        limit: z.number().int().min(1).max(100).optional(),
-        cursor: z.string().max(2048).optional(),
-        sport: z.string().max(60).optional(),
-      }),
+      schema: activityQuery,
       run: async (input, principal) => {
-        const dates = range(input);
+        const query = input as z.infer<typeof activityQuery>;
+        const dates = range({ start: query.startDate, end: query.endDate }, 7);
         const page = await activityPage(env, principal.userId, {
+          ...query,
           ...dates,
-          limit: input.limit as number | undefined,
-          cursor: input.cursor as string | undefined,
-          sport: input.sport as string | undefined,
+          sport: query.activitiesType,
         });
         return {
           ...page,
@@ -154,7 +233,7 @@ function tools(env: Env): Tool[] {
     {
       name: "get_daily_health",
       description:
-        "Read daily steps, resting heart rate, HRV, stress and body battery. Sleep requires its separate tool and scope.",
+        "Read daily health: steps, resting_hr, distance_m; hrv (overnight average), hrv_weekly_avg (7-day average), hrv_baseline_low and hrv_baseline_high (personal balanced range), all in ms; stress (daily average), stress_min and stress_max and body_battery_min and body_battery_max, all on a 0–100 scale. Legacy body_battery is the daily maximum. Missing values and range bounds remain null. Sleep requires its separate tool and scope.",
       scopes: ["health:read"],
       schema: z.object({ date: dateSchema }).strict(),
       run: async (input, principal) =>
@@ -171,7 +250,7 @@ function tools(env: Env): Tool[] {
     {
       name: "get_health_trends",
       description:
-        "Read synchronized health trends over at most 366 calendar days, excluding sleep fields.",
+        "Read synchronized daily health trends over at most 366 calendar days, including hrv, hrv_weekly_avg and hrv_baseline_low and hrv_baseline_high in ms; stress (daily average), stress_min and stress_max and body_battery_min and body_battery_max on a 0–100 scale. HRV bounds are the personal balanced range; body_battery is the legacy daily maximum. Missing days/bounds remain null. Excludes sleep fields.",
       scopes: ["health:read"],
       schema: period,
       run: async (input, principal) => {
@@ -217,7 +296,7 @@ function tools(env: Env): Tool[] {
     {
       name: "get_training_status",
       description:
-        "Read device-supported VO2 max, readiness and training load. Missing metrics remain null.",
+        "Read device-supported VO2 max, readiness and training load. Each daily item includes training_load and training_load_optimal_low and training_load_optimal_high, Garmin's personal optimal range on the same load scale. latestVo2max is {value,date} for the latest valid VO2 max (ml/kg/min) on or before end, possibly before start; daily vo2max measurements keep their actual dates. Missing metrics and range bounds remain null.",
       scopes: ["training:read"],
       schema: period,
       run: async (input, principal) => {
@@ -242,9 +321,9 @@ function tools(env: Env): Tool[] {
         const row = await ownerConnection(env, principal.userId);
         if (!row) return null;
         return env.DB.prepare(
-          "SELECT count(*) AS activities,sum(a.distance_m) AS distance_m,sum(a.duration_s) AS duration_s FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE c.user_id=? AND a.connection_id=? AND a.local_date>=? AND a.local_date<=? AND a.sport_type LIKE '%running%'",
+          "SELECT count(*) AS activities,sum(a.distance_m) AS distance_m,sum(a.duration_s) AS duration_s FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE c.user_id=? AND a.local_date>=? AND a.local_date<=? AND a.sport_type LIKE '%running%'",
         )
-          .bind(principal.userId, row.id, dates.start, dates.end)
+          .bind(principal.userId, dates.start, dates.end)
           .first();
       },
     },
@@ -325,6 +404,9 @@ export async function mcpResponse(
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const current = await verifyMcpToken(env, request);
+    const availableActivityTypes = current.scopes.includes("activities:read")
+      ? await activityTypes(env, current.userId)
+      : [];
     return {
       tools: definitions
         .filter((tool) =>
@@ -332,7 +414,10 @@ export async function mcpResponse(
         )
         .map((tool) => ({
           name: tool.name,
-          description: tool.description,
+          description:
+            tool.name === "query_activities"
+              ? `${tool.description} Activity IDs are the original Garmin activityId strings, without a connection prefix. Currently available activitiesType values in this instance (all synchronized dates): ${JSON.stringify(availableActivityTypes)}.${availableActivityTypes.length ? " Use these exact values for activitiesType." : " No synchronized activity types are currently available."}`
+              : tool.description,
           inputSchema: z.toJSONSchema(tool.schema) as { type: "object" },
           annotations: {
             readOnlyHint: true,

@@ -8,7 +8,7 @@ import { api } from "../api";
 import type { Dashboard } from "../../../../packages/shared/src";
 import Icon from "../components/Icon.vue";
 import EmptyState from "../components/EmptyState.vue";
-import MetricChart from "../components/MetricChart.vue";
+import ActivityHeatmap from "../components/ActivityHeatmap.vue";
 import ActivityTable from "../components/ActivityTable.vue";
 import { numeric } from "../lib/format";
 const session = useSession();
@@ -17,6 +17,7 @@ const toasts = useToasts();
 const data = ref<Dashboard | null>(null);
 const loading = ref(true);
 const syncing = ref(false);
+const heatmapRevision = ref(0);
 let timer: ReturnType<typeof setTimeout> | undefined;
 const cards = computed(() => [
   {
@@ -58,22 +59,10 @@ const cards = computed(() => [
     value: numeric(data.value?.metrics.restingHr),
   },
 ]);
-const trendLabels = computed(
-  () => data.value?.trends.map((row) => String(row.local_date).slice(5)) || [],
-);
-const trends = computed(() => [
-  {
-    name: "步数",
-    color: "--primary-500",
-    data:
-      data.value?.trends.map((row) =>
-        typeof row.steps === "number" ? row.steps : null,
-      ) || [],
-  },
-]);
 async function load() {
   try {
     data.value = await api<Dashboard>("/api/v1/dashboard");
+    heatmapRevision.value++;
     await connections.load();
     const runs = await api<{ items: { status: string }[] }>(
       "/api/v1/sync/runs",
@@ -155,54 +144,72 @@ onBeforeUnmount(() => clearTimeout(timer));
       >连接账号<Icon name="arrow" :size="17"
     /></RouterLink>
   </section>
-  <section class="metric-grid" aria-label="今日指标" :aria-busy="loading">
-    <article v-for="card in cards" :key="card.label" class="metric-card">
-      <div class="metric-top">
-        <span>{{ card.label }}</span><span :class="['metric-icon', card.tone]"
-          ><Icon :name="card.icon" :size="19"
-        /></span>
-      </div>
-      <div class="metric-value">
-        {{ loading ? "…" : card.value }}<small>{{ card.unit }}</small>
-      </div>
-      <p>
-        {{ loading ? "读取中" : card.value === "—" ? "暂无数据" : data?.date }}
-      </p>
-    </article>
-  </section>
-  <div class="overview-grid">
-    <section class="panel trend-panel">
-      <div class="panel-heading">
-        <h2>日常活动</h2>
-        <span class="muted-label">最近 7 天</span>
-      </div>
-      <MetricChart
-        :labels="trendLabels"
-        :series="trends"
-        title="最近七天步数"
-        kind="bar"
-        unit="步"
+  <section
+    class="overview-card"
+    aria-labelledby="daily-overview-title"
+    :aria-busy="loading"
+  >
+    <div class="overview-card__header">
+      <h2 id="daily-overview-title">今日概览</h2>
+      <span>{{ loading ? "读取中" : data?.date || "暂无数据" }}</span>
+    </div>
+    <div class="overview-primary">
+      <article v-for="card in cards" :key="card.label" class="overview-stat">
+        <div class="metric-top">
+          <span>{{ card.label }}</span><span :class="['metric-icon', card.tone]"
+            ><Icon :name="card.icon" :size="19"
+          /></span>
+        </div>
+        <div class="metric-value">
+          {{ loading ? "…" : card.value }}<small>{{ card.unit }}</small>
+        </div>
+        <p v-if="!loading && card.value === '—'" class="overview-stat__hint">
+          暂无数据
+        </p>
+      </article>
+    </div>
+    <div class="overview-details">
+      <ActivityHeatmap
+        v-if="data"
+        class="overview-heatmap"
+        :today="data.date"
+        :refresh-key="heatmapRevision"
       />
-    </section>
-    <section class="panel recovery-panel">
-      <div class="panel-heading">
-        <h2>恢复与训练</h2>
-        <RouterLink to="/training" class="text-link"
-          >查看<Icon name="arrow" :size="16"
-        /></RouterLink>
-      </div>
-      <div class="recovery-ring">
-        <Icon name="training" :size="28" /><strong>{{
-          numeric(data?.training?.readiness)
-        }}</strong
-        ><span>训练准备度</span>
-      </div>
-      <p class="recovery-note">
-        VO₂ Max {{ numeric(data?.training?.vo2max, 1) }}<br />训练负荷
-        {{ numeric(data?.training?.training_load) }}
-      </p>
-    </section>
-  </div>
+      <section v-else class="overview-heatmap" aria-label="运动热力图">
+        <p class="chart-empty">
+          {{ loading ? "读取中…" : "暂时无法加载运动热力图" }}
+        </p>
+      </section>
+      <section class="overview-recovery" aria-labelledby="recovery-title">
+        <div class="panel-heading">
+          <h2 id="recovery-title">恢复与训练</h2>
+          <RouterLink to="/training" class="text-link"
+            >查看<Icon name="arrow" :size="16"
+          /></RouterLink>
+        </div>
+        <div class="recovery-ring">
+          <Icon name="training" :size="28" />
+          <strong>{{ numeric(data?.training?.readiness) }}</strong>
+          <span>训练准备度</span>
+        </div>
+        <dl class="recovery-metrics">
+          <div>
+            <dt>最大摄氧量</dt>
+            <dd>
+              {{ numeric(data?.latestVo2max?.value, 1) }}
+              <small v-if="data?.latestVo2max">{{
+                data.latestVo2max.date
+              }}</small>
+            </dd>
+          </div>
+          <div>
+            <dt>训练负荷</dt>
+            <dd>{{ numeric(data?.training?.training_load) }}</dd>
+          </div>
+        </dl>
+      </section>
+    </div>
+  </section>
   <section class="panel recent-panel">
     <div class="panel-heading">
       <h2>最近的运动</h2>
@@ -217,6 +224,119 @@ onBeforeUnmount(() => clearTimeout(timer));
   </section>
 </template>
 <style scoped>
+.overview-card {
+  overflow: hidden;
+  margin-bottom: 25px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  background: var(--background-1);
+}
+.overview-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid var(--border-1);
+  padding: 16px 24px;
+}
+.overview-card__header h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.overview-card__header > span {
+  color: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.overview-primary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--border-1);
+}
+.overview-stat {
+  min-width: 0;
+  padding: 20px 24px;
+  background: var(--background-1);
+}
+.overview-stat .metric-icon {
+  border-radius: var(--radius);
+}
+.overview-stat .metric-value {
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+.overview-stat__hint {
+  margin-top: 9px;
+  color: var(--text-2);
+  font-size: 10px;
+}
+.overview-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  border-top: 1px solid var(--border-1);
+}
+.overview-heatmap,
+.overview-recovery {
+  min-width: 0;
+}
+.overview-recovery {
+  border-left: 1px solid var(--border-1);
+}
+.overview-recovery h2 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.recovery-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 4px 24px 24px;
+  text-align: center;
+}
+.recovery-metrics dt {
+  color: var(--text-2);
+  font-size: 11px;
+}
+.recovery-metrics dd {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 5px 0 0;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.recovery-metrics small {
+  color: var(--text-2);
+  font-size: 10px;
+}
+@media (max-width: 800px) {
+  .overview-primary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .overview-card__header {
+    padding: 16px;
+  }
+  .overview-stat {
+    padding: 16px;
+  }
+  .overview-details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .overview-recovery {
+    border-left: 0;
+    border-top: 1px solid var(--border-1);
+  }
+  .recovery-metrics {
+    gap: 16px;
+    padding: 4px 16px 24px;
+  }
+  .recovery-metrics dd {
+    font-size: 20px;
+  }
+}
 .page-heading {
   flex-wrap: wrap;
 }

@@ -49,7 +49,7 @@ export async function repairArchives(env: Env) {
     )
       continue;
     const parts =
-      /^health\/([^/]+)\/([^/]+)\/activities\/(\d+)\/([a-f0-9]{64})\.fit$/.exec(
+      /^health\/([^/]+)\/(?:[^/]+\/)?activities\/(\d+)\/([a-f0-9]{64})\.fit$/.exec(
         object.key,
       );
     if (!parts) {
@@ -57,9 +57,9 @@ export async function repairArchives(env: Env) {
       continue;
     }
     const file = await env.DB.prepare(
-      "SELECT f.id FROM activity_files f JOIN activities a ON a.id=f.activity_id JOIN provider_connections c ON c.id=a.connection_id WHERE c.user_id=? AND c.id=? AND a.external_activity_id=? AND f.status<>'ready'",
+      "SELECT f.id FROM activity_files f JOIN activities a ON a.id=f.activity_id JOIN provider_connections c ON c.id=a.connection_id WHERE c.user_id=? AND a.id=? AND f.status<>'ready'",
     )
-      .bind(parts[1], parts[2], parts[3])
+      .bind(parts[1], parts[2])
       .first<{ id: string }>();
     if (
       !file ||
@@ -73,7 +73,7 @@ export async function repairArchives(env: Env) {
     const stored = await env.FIT_BUCKET.get(object.key);
     if (!stored) continue;
     const bytes = new Uint8Array(await stored.arrayBuffer());
-    if ((await sha256(bytes)) !== parts[4]) {
+    if ((await sha256(bytes)) !== parts[3]) {
       unindexed++;
       continue;
     }
@@ -86,7 +86,7 @@ export async function repairArchives(env: Env) {
     await env.DB.prepare(
       "UPDATE activity_files SET r2_key=?,sha256=?,size_bytes=?,status='ready',error_code=NULL WHERE id=? AND status<>'ready'",
     )
-      .bind(object.key, parts[4], bytes.length, file.id)
+      .bind(object.key, parts[3], bytes.length, file.id)
       .run();
     recovered++;
   }

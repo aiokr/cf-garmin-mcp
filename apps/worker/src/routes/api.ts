@@ -15,6 +15,7 @@ import { garminCommand } from "../durable-objects/garmin-auth";
 import { seal } from "../lib/crypto";
 import {
   activityPage,
+  activityHeatmap,
   getActivity,
   getActivityFile,
   activityDetails,
@@ -59,7 +60,6 @@ apiRoutes.get("/dashboard", async (c) => {
 apiRoutes.get("/activities", async (c) => {
   const query = parsed(
     z.object({
-      connectionId: uuid.optional(),
       start: dateSchema.optional(),
       end: dateSchema.optional(),
       sport: z.string().max(60).optional(),
@@ -73,6 +73,18 @@ apiRoutes.get("/activities", async (c) => {
     throw new ServiceError("INVALID_DATE_RANGE");
   return c.json({
     data: await activityPage(c.env, c.get("owner").id, query),
+    requestId: c.get("requestId"),
+  });
+});
+apiRoutes.get("/activities/heatmap", async (c) => {
+  const today = dateInZone(APP_TIMEZONE);
+  const currentYear = Number(today.slice(0, 4));
+  const year = parsed(
+    z.coerce.number().int().min(1970).max(currentYear),
+    c.req.query("year") || currentYear,
+  );
+  return c.json({
+    data: await activityHeatmap(c.env, c.get("owner").id, year, today),
     requestId: c.get("requestId"),
   });
 });

@@ -7,6 +7,10 @@ import { ServiceError } from "../lib/errors";
 import { parseFit } from "./fit";
 import { sha256, base64, unbase64 } from "../lib/crypto";
 import { dateInZone, daysBetween } from "./sync";
+import type {
+  ActivityHeatmap,
+  ActivityHeatmapDay,
+} from "../../../../packages/shared/src";
 
 export const dateSchema = z
   .string()
@@ -40,37 +44,113 @@ export async function ownerConnection(
   if (id && !row) throw new ServiceError("CONNECTION_NOT_FOUND", 404);
   return row;
 }
+export async function activityTypes(env: Env, userId: string) {
+  const rows = await env.DB.prepare(
+    "SELECT DISTINCT a.sport_type FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE c.user_id=? ORDER BY a.sport_type",
+  )
+    .bind(userId)
+    .all<{ sport_type: string }>();
+  return rows.results.map((row) => row.sport_type);
+}
+export async function activityHeatmap(
+  env: Env,
+  userId: string,
+  year: number,
+  today = dateInZone(APP_TIMEZONE),
+): Promise<ActivityHeatmap> {
+  const end = `${year}-12-31` < today ? `${year}-12-31` : today;
+  const [days, years] = await Promise.all([
+    env.DB.prepare(
+      `SELECT a.local_date AS date, COUNT(*) AS count,
+        SUM(a.distance_m) AS distanceM, SUM(a.duration_s) AS durationSeconds
+       FROM activities a JOIN provider_connections c ON c.id=a.connection_id
+       WHERE c.user_id=? AND a.local_date BETWEEN ? AND ?
+       GROUP BY a.local_date ORDER BY a.local_date`,
+    )
+      .bind(userId, `${year}-01-01`, end)
+      .all<ActivityHeatmapDay>(),
+    env.DB.prepare(
+      `SELECT DISTINCT CAST(substr(a.local_date,1,4) AS INTEGER) AS year
+       FROM activities a JOIN provider_connections c ON c.id=a.connection_id
+       WHERE c.user_id=? AND a.local_date>= '1970-01-01' AND a.local_date<=?`,
+    )
+      .bind(userId, today)
+      .all<{ year: number }>(),
+  ]);
+  return {
+    year,
+    today,
+    years: [
+      ...new Set([
+        Number(today.slice(0, 4)),
+        year,
+        ...years.results.map((row) => row.year),
+      ]),
+    ].sort((a, b) => b - a),
+    days: days.results,
+  };
+}
 export async function activityPage(
   env: Env,
   userId: string,
   options: {
-    connectionId?: string;
     start?: string;
     end?: string;
     sport?: string;
     search?: string;
     limit?: number;
     cursor?: string;
+    minDistanceKm?: number;
+    maxDistanceKm?: number;
+    minDurationMinutes?: number;
+    maxDurationMinutes?: number;
+    maxAveragePace?: number;
   },
 ) {
-  const connection = await ownerConnection(env, userId, options.connectionId);
-  if (!connection) return { items: [], nextCursor: null, connectionId: null };
+  const connection = await ownerConnection(env, userId);
   const limit = Math.min(options.limit || 20, 100);
-  const clauses = ["a.connection_id=?", "c.user_id=?"];
-  const values: (string | number)[] = [connection.id, userId];
+  const clauses = ["c.user_id=?"];
+  const values: (string | number)[] = [userId];
   for (const [key, operator, value] of [
     ["a.local_date", ">=", options.start],
     ["a.local_date", "<=", options.end],
     ["a.sport_type", "=", options.sport],
   ] as const)
-    if (value) {
+    if (value !== undefined) {
       clauses.push(`${key}${operator}?`);
       values.push(value);
     }
+  for (const [expression, operator, value] of [
+    ["a.distance_m / 1000.0", ">=", options.minDistanceKm],
+    ["a.distance_m / 1000.0", "<=", options.maxDistanceKm],
+    ["a.duration_s / 60.0", ">=", options.minDurationMinutes],
+    ["a.duration_s / 60.0", "<=", options.maxDurationMinutes],
+    ["1000.0 / a.avg_speed_mps / 60.0", "<=", options.maxAveragePace],
+  ] as const)
+    if (value !== undefined) {
+      clauses.push(`${expression}${operator}?`);
+      values.push(value);
+    }
+  if (options.maxAveragePace !== undefined) clauses.push("a.avg_speed_mps>0");
   if (options.search) {
     clauses.push("a.name LIKE ? ESCAPE '\\'");
     values.push(`%${options.search.replace(/[\\%_]/g, "\\$&")}%`);
   }
+  const filters = [
+    options.minDistanceKm,
+    options.maxDistanceKm,
+    options.minDurationMinutes,
+    options.maxDurationMinutes,
+    options.maxAveragePace,
+  ];
+  const context = JSON.stringify([
+    userId,
+    options.start || "",
+    options.end || "",
+    options.sport || "",
+    options.search || "",
+    ...(filters.some((value) => value !== undefined) ? filters : []),
+  ]);
   if (options.cursor) {
     let cursor: { date: string; id: string; context: string };
     try {
@@ -80,13 +160,6 @@ export async function activityPage(
     } catch {
       throw new ServiceError("INVALID_CURSOR");
     }
-    const context = JSON.stringify([
-      connection.id,
-      options.start || "",
-      options.end || "",
-      options.sport || "",
-      options.search || "",
-    ]);
     if (
       cursor.context !== context ||
       typeof cursor.date !== "string" ||
@@ -106,13 +179,6 @@ export async function activityPage(
   const hasMore = results.length > limit;
   const items = results.slice(0, limit);
   const last = items.at(-1);
-  const context = JSON.stringify([
-    connection.id,
-    options.start || "",
-    options.end || "",
-    options.sport || "",
-    options.search || "",
-  ]);
   return {
     items,
     nextCursor:
@@ -127,7 +193,7 @@ export async function activityPage(
             ),
           )
         : null,
-    connectionId: connection.id,
+    connectionId: connection?.id || null,
   };
 }
 export async function getActivity(env: Env, userId: string, id: string) {
@@ -185,6 +251,18 @@ export async function activityDetails(
   const { bytes } = await getActivityFile(env, userId, id);
   return parseFit(bytes, maxPoints);
 }
+async function latestVo2max(
+  env: Env,
+  userId: string,
+  connectionId: string,
+  date: string,
+) {
+  return env.DB.prepare(
+    "SELECT t.vo2max AS value,t.local_date AS date FROM training_metrics t JOIN provider_connections c ON c.id=t.connection_id WHERE c.user_id=? AND t.connection_id=? AND t.local_date<=? AND t.vo2max>0 ORDER BY t.local_date DESC LIMIT 1",
+  )
+    .bind(userId, connectionId, date)
+    .first<{ value: number; date: string }>();
+}
 export async function dateRows(
   env: Env,
   userId: string,
@@ -202,6 +280,7 @@ export async function dateRows(
       connectionId: null,
       source: "garmin",
       range: { start, end },
+      ...(table === "training_metrics" ? { latestVo2max: null } : {}),
     };
   const items = (
     await env.DB.prepare(
@@ -219,11 +298,25 @@ export async function dateRows(
           "sleep_seconds",
           "sleep_score",
           "hrv",
+          "hrv_weekly_avg",
+          "hrv_baseline_low",
+          "hrv_baseline_high",
           "stress",
+          "stress_min",
+          "stress_max",
           "body_battery",
+          "body_battery_min",
+          "body_battery_max",
           "distance_m",
         ]
-      : ["vo2max", "readiness", "training_load", "training_status"];
+      : [
+          "vo2max",
+          "readiness",
+          "training_load",
+          "training_load_optimal_low",
+          "training_load_optimal_high",
+          "training_status",
+        ];
   const complete = daysBetween(start, end).map(
     (date) =>
       byDate.get(date) || {
@@ -240,6 +333,9 @@ export async function dateRows(
     connectionId: connection.id,
     source: "garmin",
     range: { start, end },
+    ...(table === "training_metrics"
+      ? { latestVo2max: await latestVo2max(env, userId, connection.id, end) }
+      : {}),
   };
 }
 export async function dashboard(env: Env, userId: string, date: string) {
@@ -284,11 +380,14 @@ export async function dashboard(env: Env, userId: string, date: string) {
     activities: activity.items,
     trends: trends.items,
     training,
+    latestVo2max: connection
+      ? await latestVo2max(env, userId, connection.id, date)
+      : null,
   };
 }
-export function defaultRange(_env: Env) {
+export function defaultRange(_env: Env, days = 30) {
   const end = dateInZone(APP_TIMEZONE);
-  const start = new Date(Date.parse(end) - 29 * 86_400_000)
+  const start = new Date(Date.parse(end) - (days - 1) * 86_400_000)
     .toISOString()
     .slice(0, 10);
   return { start, end };

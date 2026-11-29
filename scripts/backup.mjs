@@ -6,7 +6,7 @@ import { options, configuration, wrangler } from "./storage-common.mjs";
 
 process.umask(0o077);
 const target = options();
-const { bucket } = configuration();
+const { bucket } = configuration(target);
 const directory = resolve(
   target.output ||
     `.wrangler/backups/${new Date().toISOString().replaceAll(":", "-")}`,

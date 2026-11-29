@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync, unlinkSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { hashPassword } from "better-auth/crypto";
+import { configPathForTarget } from "./deploy-config.mjs";
 
 const target = process.argv.slice(2);
 if (target.length !== 1 || !["--local", "--remote"].includes(target[0])) {
@@ -10,13 +11,14 @@ if (target.length !== 1 || !["--local", "--remote"].includes(target[0])) {
   );
   process.exit(1);
 }
+const configPath = configPathForTarget(target[0]);
 const input = JSON.parse(readFileSync(0, "utf8"));
 if (
   typeof input.password !== "string" ||
-  input.password.length < 12 ||
+  input.password.length < 8 ||
   input.password.length > 128
 )
-  throw new Error("Password must contain 12–128 characters.");
+  throw new Error("Password must contain 8–128 characters.");
 const hash = await hashPassword(input.password);
 const quote = (value) => `'${value.replaceAll("'", "''")}'`;
 mkdirSync(new URL("../.wrangler/", import.meta.url), { recursive: true });
@@ -37,6 +39,8 @@ try {
     [
       "exec",
       "wrangler",
+      "--config",
+      configPath,
       "d1",
       "execute",
       "DB",

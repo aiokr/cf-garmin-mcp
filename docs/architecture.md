@@ -28,9 +28,19 @@ MCP SDK 使用 Web-standard Streamable HTTP、无服务器端传输 session、JS
 
 ## 数据一致性
 
-活动按 connection/external ID 幂等写入；健康/训练按 connection/calendar date 唯一。所有查询从认证 Owner 解析连接，不接受用户自报 user id；默认连接为当前账号，历史按 connection id 分离。
+每个实例对应一个 Garmin 账号。活动直接以 Garmin 原始 `activityId` 的字符串形式作为 `activities.id`，同步按此主键幂等更新，不拼接 connection ID；`external_activity_id` 保留为同值兼容字段。`connection_id` 仅记录最近一次同步来源并供认证追踪，重建连接不改变活动 ID，也不会新增同一活动的副本。活动列表、运动类型说明、跑步统计和文件补录覆盖该 Owner 的所有历史连接；Web 活动列表不再按连接筛选。所有读取仍校验认证 Owner，不接受用户自报 user id。健康/训练仍按 connection/calendar date 唯一。
+
+当前数据库迁移已压缩为 `20261129-001.sql`，直接创建最终表结构、索引、单 Owner 触发器及初始实例状态，不再执行开发阶段的逐步加列和活动 ID 转换。新数据库执行此文件初始化；结构已经一致的已有数据库运行 `pnpm db:baseline --remote`，在核对全部表、索引和触发器并保存记录快照后，把旧迁移记录统一成同一个 `20261129-001.sql`，业务表和数据保持完整。随后普通迁移命令会识别该文件已应用。结构不一致时对齐命令停止，不会直接标记成功。后续迁移按 `YYYYMMDD-NNN.sql` 命名。
+
+FIT 新归档使用 `health/<user_id>/activities/<activityId>/<sha256>.fit`，修复扫描仍兼容带连接前缀的旧 R2 路径。
 
 UTC 保存发生时间，保留 Garmin local date；日健康使用 Garmin calendar date。标准单位为米、秒、m/s、W、bpm；缺失为 NULL，真实零值保留，负数缺失哨兵归空。时间区间缺失日期显式返回空指标，不压缩时间轴。部分接口临时不可用时保留先前有效值并记录原采集时间及可用性。
+
+日健康同时保存压力最低/最高值、身体电量最低/最高值，以及 HRV 当天值、Garmin 的 `weeklyAvg` 和个人基准 `balancedLow`/`balancedUpper`。压力范围来自 `dailyStress` 的有效采样（排除负数哨兵），压力平均值仍来自日摘要；身体电量范围来自日摘要。HRV 的 7 天平均与最佳范围直接采用 Garmin 返回值，不根据当前查询窗口重算。REST 与 MCP 健康查询均返回这些新增字段。
+
+健康范围和 HRV 字段已直接包含在初始化基线中；未同步的历史范围保持 NULL，需在设置中对所需日期进行健康数据历史补录。新增压力来源不可用时保留已有范围，其他健康来源继续独立更新。
+
+训练负荷最佳范围上下限字段已包含在初始化基线中。急性负荷采用同一设备 `acuteTrainingLoadDTO` 的 `minTrainingLoadChronic`/`maxTrainingLoadChronic`；仅在采用旧 `weeklyTrainingLoad` 时配合 `loadTunnelMin`/`loadTunnelMax`，不混用两种口径。字段形状参考[上游协议观察记录](https://github.com/awronski/gconnect/blob/main/GARMIN_CONNECT_PROTOCOL.md#510-training-status)。同步后在曲线下绘制最佳范围带，缺失日期断开；旧记录需训练数据历史补录后补齐，部署流程自动应用数据库迁移。
 
 先写 R2、验证对象，再提交 ready 文件索引；不可假设 D1/R2 之间存在事务。FIT 使用 MIT 许可 fit-file-parser，启用严格结构与 CRC 校验；ZIP 限制体积、压缩比例和选中文件数。不可变键包含 SHA-256，下载/解析时重新校验内容；曲线、分段和 GPS 按需从原始 FIT 解析，逐秒数据不入 D1。
 

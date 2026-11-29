@@ -25,8 +25,10 @@ if (process.argv.includes("--check")) {
   );
 } else {
   const name = process.argv[2];
-  if (!/^\d{4}_[a-z_]+\.sql$/.test(name || ""))
-    throw new Error("Provide a new migration filename, e.g. 0004_oauth.sql");
+  if (!/^\d{8}-\d{3}\.sql$/.test(name || ""))
+    throw new Error(
+      "Provide a new migration filename, e.g. 20261129-002.sql (YYYYMMDD-NNN.sql)",
+    );
   if (!sql.replace(/[;\s]/g, ""))
     throw new Error("No pending auth schema changes.");
   writeFileSync(

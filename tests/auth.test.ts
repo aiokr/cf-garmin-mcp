@@ -10,7 +10,7 @@ import type { D1Migration } from "cloudflare:test";
 
 const env = workerEnv as unknown as Env & { TEST_MIGRATIONS: D1Migration[] };
 const origin = "https://garmin.test";
-const password = "Original-test-password-2026";
+const password = "Start-26";
 const owner = {
   name: "Test Owner",
   email: "owner@example.test",
@@ -61,7 +61,7 @@ describe.sequential("single-owner lifecycle in Workers + D1 + DO", () => {
       (
         await request("/api/v1/bootstrap", {
           ...owner,
-          password: "short",
+          password: "short-7",
         })
       ).status,
     ).toBe(400);
@@ -185,11 +185,21 @@ describe.sequential("single-owner lifecycle in Workers + D1 + DO", () => {
   });
 
   it("changes the password, revokes sessions on logout and denies the old password", async () => {
+    const rejected = await request(
+      "/api/auth/change-password",
+      {
+        currentPassword: password,
+        newPassword: "short-7",
+        revokeOtherSessions: true,
+      },
+      { Cookie: cookie },
+    );
+    expect(rejected.status).toBe(400);
     const changed = await request(
       "/api/auth/change-password",
       {
         currentPassword: password,
-        newPassword: "Changed-test-password-2026",
+        newPassword: "Reset-26",
         revokeOtherSessions: true,
       },
       { Cookie: cookie },
@@ -216,7 +226,7 @@ describe.sequential("single-owner lifecycle in Workers + D1 + DO", () => {
       (
         await request("/api/auth/sign-in/email", {
           email: user!.email,
-          password: "Changed-test-password-2026",
+          password: "Reset-26",
         })
       ).status,
     ).toBe(200);

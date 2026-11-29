@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parse } from "jsonc-parser";
+import { configPathForTarget } from "./deploy-config.mjs";
 
 export const EMPTY_DATABASE_ID = "00000000-0000-0000-0000-000000000000";
 
@@ -71,9 +72,7 @@ export function validateDeployConfig(
 
 if (import.meta.main) {
   validateDeployConfig(
-    readDeployConfig(
-      readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"),
-    ),
+    readDeployConfig(readFileSync(configPathForTarget("--remote"), "utf8")),
   );
   console.log(
     "Deployment configuration validated. Ensure all required Worker Secrets are provisioned.",

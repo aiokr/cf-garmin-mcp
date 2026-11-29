@@ -1,4 +1,5 @@
 :root {
+  --radius: 4px;
   --primary-50: #eaf3fa;
   --primary-100: #cae1f2;
   --primary-200: #a0cae8;
@@ -26,6 +27,10 @@
   --accent-cold-600: #372e8a;
   --accent-cold-700: #2b246b;
   --accent-cold-800: #1f194d;
+  --heatmap-1: var(--primary-100);
+  --heatmap-2: var(--primary-300);
+  --heatmap-3: var(--primary-500);
+  --heatmap-4: var(--primary-700);
   --primary: var(--primary-300);
   --accent-warm: var(--accent-warm-300);
   --accent-cold: var(--accent-cold-300);
@@ -64,6 +69,10 @@
   color-scheme: light;
 }
 :root[data-theme="dark"] {
+  --heatmap-1: var(--accent-cold-700);
+  --heatmap-2: var(--accent-cold-500);
+  --heatmap-3: var(--accent-cold-300);
+  --heatmap-4: var(--accent-cold-100);
   --background-1: var(--neutral-900);
   --background-2: var(--neutral-800);
   --text-1: var(--neutral-100);

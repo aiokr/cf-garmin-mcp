@@ -1,14 +1,28 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   CloudflareApiError,
   cloudflareApi,
   prepareDeploy,
+  prepareDeployFile,
   prepareWorkerSecrets,
 } from "./prepare-deploy.mjs";
 import { readDeployConfig, validateDeployConfig } from "./validate-deploy.mjs";
+import { readWranglerJson, resolveDeployAuth } from "./deploy-auth.mjs";
+import {
+  configPathForTarget,
+  ensureDeploymentConfig,
+} from "./deploy-config.mjs";
 
 const template = readFileSync(
   new URL("../wrangler.jsonc", import.meta.url),
@@ -17,6 +31,182 @@ const template = readFileSync(
 const accountId = "a".repeat(32);
 const databaseId = "11111111-1111-4111-8111-111111111111";
 const env = { CLOUDFLARE_ACCOUNT_ID: accountId };
+
+test("local deployment reuses a single Wrangler OAuth account without environment credentials", async () => {
+  const calls = [];
+  const auth = await resolveDeployAuth({
+    config: {},
+    env: {},
+    runWrangler: async (args) => {
+      calls.push(args);
+      return args[0] === "whoami"
+        ? { loggedIn: true, accounts: [{ id: accountId }] }
+        : { type: "oauth", token: "private-oauth-token" };
+    },
+  });
+  assert.deepEqual(auth, { accountId, apiToken: "private-oauth-token" });
+  assert.deepEqual(calls, [
+    ["whoami", "--json"],
+    ["auth", "token", "--json"],
+  ]);
+});
+
+test("multiple or zero Wrangler accounts require an explicit target before reading any token", async () => {
+  for (const accounts of [[], [{ id: accountId }, { id: "b".repeat(32) }]]) {
+    const calls = [];
+    await assert.rejects(
+      resolveDeployAuth({
+        config: {},
+        env: {},
+        runWrangler: async (args) => {
+          calls.push(args);
+          return { loggedIn: true, accounts };
+        },
+      }),
+      /set CLOUDFLARE_ACCOUNT_ID/,
+    );
+    assert.deepEqual(calls, [["whoami", "--json"]]);
+  }
+});
+
+test("explicit account uses Wrangler OAuth without listing or selecting another account", async () => {
+  for (const target of [
+    { config: { account_id: accountId }, env: {} },
+    { config: {}, env },
+  ]) {
+    const auth = await resolveDeployAuth({
+      ...target,
+      runWrangler: async (args) => {
+        assert.deepEqual(args, ["auth", "token", "--json"]);
+        return { type: "oauth", token: "private-oauth-token" };
+      },
+    });
+    assert.equal(auth.accountId, accountId);
+  }
+});
+
+test("explicit CI credentials never access local Wrangler authentication", async () => {
+  const auth = await resolveDeployAuth({
+    config: {},
+    env: { ...env, CI: "true", CLOUDFLARE_API_TOKEN: "private-build-token" },
+    runWrangler: () => assert.fail("must not use local login in CI"),
+  });
+  assert.deepEqual(auth, { accountId, apiToken: "private-build-token" });
+  for (const missing of [
+    { CI: "true", ...env },
+    { WORKERS_CI: "1", CLOUDFLARE_API_TOKEN: "private-build-token" },
+    { WRANGLER_CI_OVERRIDE_NAME: "build-worker" },
+  ])
+    await assert.rejects(
+      resolveDeployAuth({
+        config: {},
+        env: missing,
+        runWrangler: () => assert.fail("must not fall back in CI"),
+      }),
+      /CI deployment requires/,
+    );
+});
+
+test("environment API token can discover the account without reading a different token", async () => {
+  const auth = await resolveDeployAuth({
+    config: {},
+    env: { CLOUDFLARE_API_TOKEN: "private-api-token" },
+    runWrangler: async (args) => {
+      assert.deepEqual(args, ["whoami", "--json"]);
+      return { loggedIn: true, accounts: [{ id: accountId }] };
+    },
+  });
+  assert.deepEqual(auth, { accountId, apiToken: "private-api-token" });
+});
+
+test("malformed and conflicting account IDs fail before reading credentials", async () => {
+  for (const target of [
+    { config: {}, env: { CLOUDFLARE_ACCOUNT_ID: "invalid" } },
+    { config: { account_id: "b".repeat(32) }, env },
+  ])
+    await assert.rejects(
+      resolveDeployAuth({
+        ...target,
+        runWrangler: () => assert.fail("must fail before authentication"),
+      }),
+      /account ID|does not match/,
+    );
+});
+
+test("unauthenticated or malformed Wrangler output never selects an account", async () => {
+  for (const identity of [
+    null,
+    { loggedIn: false },
+    { loggedIn: true, accounts: [{ id: "invalid" }] },
+  ])
+    await assert.rejects(
+      resolveDeployAuth({
+        config: {},
+        env: {},
+        runWrangler: async () => identity,
+      }),
+      /authenticated account/,
+    );
+});
+
+test("unsupported and empty credentials fail without exposing their content", async () => {
+  for (const credentials of [
+    null,
+    { type: "oauth", token: "" },
+    { type: "api_key", key: "private-global-key" },
+  ])
+    await assert.rejects(
+      resolveDeployAuth({
+        config: {},
+        env,
+        runWrangler: async () => credentials,
+      }),
+      (error) => {
+        assert.match(error.message, /supported OAuth\/API token/);
+        assert.equal(error.message.includes("private-global-key"), false);
+        return true;
+      },
+    );
+});
+
+test("Wrangler JSON is captured with disk/debug logging disabled and subprocess errors are scrubbed", async () => {
+  const data = await readWranglerJson(
+    ["auth", "token", "--json"],
+    { WRANGLER_LOG: "debug", WRANGLER_WRITE_LOGS: "true" },
+    async (_cmd, args, options) => {
+      assert.deepEqual(args.slice(1), ["auth", "token", "--json"]);
+      assert.equal(options.env.WRANGLER_WRITE_LOGS, "false");
+      assert.equal(options.env.WRANGLER_LOG_SANITIZE, "true");
+      assert.equal(options.env.WRANGLER_LOG, "error");
+      assert.equal(options.stdio, undefined);
+      return {
+        stdout: JSON.stringify({
+          type: "oauth",
+          token: "private-captured-token",
+        }),
+      };
+    },
+  );
+  assert.equal(data.token, "private-captured-token");
+  for (const exec of [
+    async () => {
+      throw Object.assign(new Error("private-captured-token"), {
+        stdout: "private-captured-token",
+        stderr: "private-captured-token",
+      });
+    },
+    async () => ({ stdout: "private-captured-token" }),
+  ])
+    await assert.rejects(
+      readWranglerJson(["auth", "token", "--json"], {}, exec),
+      (error) => {
+        assert.equal(error.message.includes("private-captured-token"), false);
+        assert.equal(error.cause, undefined);
+        assert.match(error.message, /wrangler whoami/);
+        return true;
+      },
+    );
+});
 
 function cloud({
   database = null,
@@ -92,6 +282,110 @@ function fixture(update) {
   update(config);
   return JSON.stringify(config);
 }
+
+function projectFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), "garmin-deploy-config-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "wrangler.jsonc"), template);
+  return root;
+}
+
+test("first deployment writes resolved instance values only to the ignored configuration", async (t) => {
+  const root = projectFixture(t);
+  const mock = cloud();
+  const path = await prepareDeployFile({ root, env, api: mock.api });
+  assert.equal(path, join(root, "wrangler.local.jsonc"));
+  assert.equal(readFileSync(join(root, "wrangler.jsonc"), "utf8"), template);
+  const local = readDeployConfig(readFileSync(path, "utf8"));
+  assert.equal(local.account_id, accountId);
+  assert.equal(local.d1_databases[0].database_id, databaseId);
+  assert.equal(
+    local.vars.APP_URL,
+    "https://cf-garmin-mcp.test-account.workers.dev",
+  );
+  if (process.platform !== "win32")
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+});
+
+test("existing local instance names, origin and database are reused across preparations", async (t) => {
+  const root = projectFixture(t);
+  const path = join(root, "wrangler.local.jsonc");
+  const existing = fixture((config) => {
+    config.account_id = accountId;
+    config.name = "my-instance";
+    config.vars.APP_URL = "https://my-instance.test";
+    config.d1_databases[0].database_name = "my-db";
+    config.d1_databases[0].database_id = databaseId;
+    config.r2_buckets[0].bucket_name = "my-private-files";
+    config.workflows[0].name = "my-sync-workflow";
+  });
+  writeFileSync(path, existing);
+  assert.equal(ensureDeploymentConfig(root), path);
+  assert.equal(readFileSync(path, "utf8"), existing);
+  const mock = cloud({
+    database: { uuid: databaseId, name: "my-db" },
+    bucketExists: true,
+  });
+  await prepareDeployFile({ root, env, api: mock.api });
+  await prepareDeployFile({ root, env, api: mock.api });
+  const local = readDeployConfig(readFileSync(path, "utf8"));
+  assert.equal(local.name, "my-instance");
+  assert.equal(local.vars.APP_URL, "https://my-instance.test");
+  assert.equal(local.r2_buckets[0].bucket_name, "my-private-files");
+  assert.equal(local.workflows[0].name, "my-sync-workflow");
+  assert.equal(
+    mock.calls.some((call) => call.method === "POST"),
+    false,
+  );
+  assert.equal(readFileSync(join(root, "wrangler.jsonc"), "utf8"), template);
+});
+
+test("failed preparation leaves both the template and prior instance configuration intact", async (t) => {
+  const root = projectFixture(t);
+  const path = ensureDeploymentConfig(root);
+  const previous = readFileSync(path, "utf8");
+  const mock = cloud({ failAt: "/d1/database" });
+  await assert.rejects(
+    prepareDeployFile({ root, env, api: mock.api }),
+    /HTTP 403/,
+  );
+  assert.equal(readFileSync(path, "utf8"), previous);
+  assert.equal(readFileSync(join(root, "wrangler.jsonc"), "utf8"), template);
+});
+
+test("remote maintenance never falls back to the template or creates an implicit config", (t) => {
+  const root = projectFixture(t);
+  assert.equal(
+    configPathForTarget("--local", root),
+    join(root, "wrangler.jsonc"),
+  );
+  assert.throws(
+    () => configPathForTarget("--remote", root),
+    /pnpm deploy:config/,
+  );
+  const path = ensureDeploymentConfig(root);
+  assert.equal(configPathForTarget("--remote", root), path);
+  assert.throws(() => configPathForTarget(undefined, root), /explicitly/);
+});
+
+test("cloud build preparation also writes only the instance file", async (t) => {
+  const root = projectFixture(t);
+  const mock = cloud();
+  const path = await prepareDeployFile({
+    root,
+    env: {
+      ...env,
+      WORKERS_CI: "1",
+      WRANGLER_CI_OVERRIDE_NAME: "build-instance",
+    },
+    api: mock.api,
+  });
+  assert.equal(
+    readDeployConfig(readFileSync(path, "utf8")).name,
+    "build-instance",
+  );
+  assert.equal(readFileSync(join(root, "wrangler.jsonc"), "utf8"), template);
+});
 
 test("new account creates D1 and private R2, resolves origin and preserves unrelated bindings", async () => {
   const mock = cloud();

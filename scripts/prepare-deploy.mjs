@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { applyEdits, modify } from "jsonc-parser";
+import { resolveDeployAuth } from "./deploy-auth.mjs";
+import { ensureDeploymentConfig, projectRoot } from "./deploy-config.mjs";
 import {
   isDatabaseId,
   readDeployConfig,
@@ -10,7 +12,7 @@ import {
 export class CloudflareApiError extends Error {
   constructor(resource, status, codes = []) {
     super(
-      `Cloudflare ${resource} failed (HTTP ${status}; codes ${codes.join(",") || "unknown"}). Check the build API token permissions, account quota and R2 activation.`,
+      `Cloudflare ${resource} failed (HTTP ${status}; codes ${codes.join(",") || "unknown"}). Check Cloudflare authentication permissions, account quota and R2 activation.`,
     );
     this.status = status;
     this.codes = codes;
@@ -225,7 +227,7 @@ export async function prepareDeploy({ text, env = {}, api, log = () => {} }) {
   const accountId = env.CLOUDFLARE_ACCOUNT_ID || config.account_id;
   if (!/^[a-f0-9]{32}$/i.test(accountId || ""))
     throw new Error(
-      "Set CLOUDFLARE_ACCOUNT_ID in Workers Builds (or account_id in wrangler.jsonc).",
+      "Set CLOUDFLARE_ACCOUNT_ID in Workers Builds (or account_id in wrangler.local.jsonc).",
     );
   if (!api) {
     if (!env.CLOUDFLARE_API_TOKEN)
@@ -342,6 +344,27 @@ export async function prepareDeploy({ text, env = {}, api, log = () => {} }) {
   return text;
 }
 
+export async function prepareDeployFile({
+  root = projectRoot,
+  env = process.env,
+  api,
+  log = () => {},
+}) {
+  const path = ensureDeploymentConfig(root);
+  const source = readFileSync(path, "utf8");
+  if (!api) {
+    const { accountId, apiToken } = await resolveDeployAuth({
+      config: readDeployConfig(source),
+      env,
+    });
+    env = { ...env, CLOUDFLARE_ACCOUNT_ID: accountId };
+    api = cloudflareApi({ accountId, apiToken });
+  }
+  const text = await prepareDeploy({ text: source, env, api, log });
+  writeFileSync(path, text);
+  return path;
+}
+
 if (import.meta.main) {
   if (
     process.argv.includes("--provision") ||
@@ -349,19 +372,13 @@ if (import.meta.main) {
     process.env.WRANGLER_CI_OVERRIDE_NAME
   ) {
     try {
-      const path = new URL("../wrangler.jsonc", import.meta.url);
-      const text = await prepareDeploy({
-        text: readFileSync(path, "utf8"),
-        env: process.env,
-        log: console.log,
-      });
-      writeFileSync(path, text);
+      await prepareDeployFile({ log: console.log });
     } catch (error) {
       console.error(error.message);
       process.exitCode = 1;
     }
   } else
     console.log(
-      "CLI deployment: using configured resources and existing Worker Secrets. Run pnpm run deploy:prepare with an API token to provision missing internal keys and validate Garmin secret names before first deployment.",
+      "CLI deployment: using configured resources and existing Worker Secrets. Run pnpm run deploy:prepare to reuse Wrangler login (or configured API token), provision missing internal keys and validate Garmin secret names before first deployment.",
     );
 }

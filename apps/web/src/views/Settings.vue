@@ -369,7 +369,7 @@ onBeforeUnmount(() => {
             <div class="row-actions">
               <RouterLink
                 v-if="connection.status === 'revoked'"
-                :to="`/activities?connectionId=${connection.id}`"
+                to="/activities"
                 class="text-link"
                 >历史记录</RouterLink
               ><template v-else>
@@ -635,7 +635,7 @@ onBeforeUnmount(() => {
                 type="password"
                 autocomplete="new-password"
                 required
-                minlength="12"
+                minlength="8"
                 maxlength="128" /></label
             ><Button class="button secondary" type="submit" :disabled="busy"
               >更新密码</Button
@@ -669,7 +669,7 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 42px;
   height: 42px;
-  border-radius: 50%;
+  border-radius: var(--radius);
   background: var(--primary-50);
   color: var(--primary-600);
   font-size: 18px;
@@ -707,7 +707,7 @@ onBeforeUnmount(() => {
   min-height: 36px;
   padding: 7px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: var(--input);
   color: var(--text-1);
   font-size: 13px;
@@ -730,7 +730,7 @@ onBeforeUnmount(() => {
   top: 8px;
   bottom: 8px;
   width: 3px;
-  border-radius: 2px;
+  border-radius: var(--radius);
   background: var(--primary-500);
 }
 .settings-content,
