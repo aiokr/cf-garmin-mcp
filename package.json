@@ -19,7 +19,7 @@
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote --config wrangler.local.jsonc",
     "db:baseline": "node scripts/baseline-migrations.mjs",
-    "deploy": "node scripts/prepare-deploy.mjs --provision && node scripts/validate-deploy.mjs && pnpm db:migrate:remote && wrangler deploy --config wrangler.local.jsonc",
+    "deploy": "pnpm build:web && node scripts/prepare-deploy.mjs --provision && node scripts/validate-deploy.mjs && pnpm db:migrate:remote && wrangler deploy --config wrangler.local.jsonc",
     "deploy:config": "node scripts/deploy-config.mjs",
     "deploy:prepare": "node scripts/prepare-deploy.mjs --provision",
     "secrets:local": "node scripts/local-secrets.mjs",
@@ -37,9 +37,6 @@
       },
       "FIT_BUCKET": {
         "description": "自动创建或选择此实例专用的私有 R2 Bucket，保存 FIT 原始文件。需先在账户启用 R2；请勿开启公共访问。"
-      },
-      "APP_URL": {
-        "description": "默认值 http://localhost:8787 可以不修改：部署脚本会自动生成正式的 HTTPS workers.dev 地址。仅使用自定义域名时才填写实际 HTTPS origin（无子路径）。"
       },
       "PROVIDER_KEY_VERSION": {
         "description": "默认 1 即可，无需修改。这是 Garmin token 加密密钥版本号，仅按维护文档主动轮换加密密钥时才递增，不是 Garmin API 版本。"

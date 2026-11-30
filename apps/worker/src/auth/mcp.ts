@@ -3,6 +3,7 @@ import { sha256 } from "../lib/crypto";
 import { ServiceError } from "../lib/errors";
 import { MCP_SCOPES } from "../../../../packages/shared/src";
 import { verifyPat } from "./pat";
+import { applicationOrigin } from "../lib/origin";
 
 export const SCOPES = MCP_SCOPES;
 export const stringArray = (value: string | null): string[] => {
@@ -31,7 +32,7 @@ export async function verifyMcpToken(
   if (!/^Bearer [\x21-\x7e]{20,2048}$/.test(authorization))
     throw new ServiceError("INVALID_TOKEN", 401);
   const token = authorization.slice(7);
-  if (token.startsWith("gmp_pat_")) return verifyPat(env, token);
+  if (token.startsWith("gmp_pat_")) return verifyPat(env, token, request.url);
   // The one authorization server emits opaque tokens and stores this hash.
   // Every request reads authoritative state: expiry, session, owner, client,
   // consent, scope and resource, so revocation has no JWT/cache delay.
@@ -67,7 +68,7 @@ export async function verifyMcpToken(
     row.confirmation
   )
     throw new ServiceError("INVALID_TOKEN", 401);
-  const resource = new URL(env.APP_URL).origin + "/mcp";
+  const resource = applicationOrigin(request.url) + "/mcp";
   if (
     !stringArray(row.resources).includes(resource) ||
     !stringArray(row.consentResources).includes(resource)

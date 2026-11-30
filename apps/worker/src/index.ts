@@ -10,6 +10,7 @@ import { SCOPES } from "./auth/mcp";
 import { apiRoutes } from "./routes/api";
 import { mcpResponse } from "./mcp/server";
 import { ServiceError } from "./lib/errors";
+import { applicationOrigin } from "./lib/origin";
 import { runScheduled } from "./services/scheduler";
 import type { Env } from "./env";
 
@@ -96,13 +97,9 @@ app.use(
   }),
 );
 app.use("/api/*", async (c, next) => {
-  if (
-    new URL(c.req.url).protocol === "https:" &&
-    new URL(c.env.APP_URL).protocol !== "https:"
-  )
-    throw new ServiceError("NOT_CONFIGURED", 503);
+  const origin = applicationOrigin(c.req.url);
   try {
-    createAuth(c.env);
+    createAuth(c.env, c.req.url);
   } catch {
     throw new ServiceError("NOT_CONFIGURED", 503);
   }
@@ -110,7 +107,7 @@ app.use("/api/*", async (c, next) => {
   if (
     !["GET", "HEAD", "OPTIONS"].includes(c.req.method) &&
     !protocolPosts.has(path) &&
-    c.req.header("Origin") !== new URL(c.env.APP_URL).origin
+    c.req.header("Origin") !== origin
   )
     throw new ServiceError("ORIGIN_REJECTED", 403);
   await next();
@@ -153,7 +150,7 @@ app.on(["GET", "POST", "OPTIONS"], "/api/auth/*", async (c) => {
     c.req.method === "GET" &&
     path === "/api/auth/.well-known/oauth-authorization-server"
   )
-    return oauthProviderAuthServerMetadata(createAuth(c.env), {
+    return oauthProviderAuthServerMetadata(createAuth(c.env, c.req.url), {
       headers: { "Access-Control-Allow-Origin": "*" },
     })(c.req.raw);
   const allowed =
@@ -195,7 +192,7 @@ app.on(["GET", "POST", "OPTIONS"], "/api/auth/*", async (c) => {
   return new Response(response.body, response);
 });
 app.use("/api/v1/*", async (c, next) => {
-  const session = await createAuth(c.env).api.getSession({
+  const session = await createAuth(c.env, c.req.url).api.getSession({
     headers: c.req.raw.headers,
   });
   if (!session) throw new ServiceError("AUTH_REQUIRED", 401);
@@ -216,12 +213,12 @@ app.use("/api/v1/*", async (c, next) => {
 app.route("/api/v1", apiRoutes);
 app.all("/mcp", (c) => mcpResponse(c.env, c.req.raw));
 app.get("/.well-known/oauth-authorization-server/api/auth", (c) =>
-  oauthProviderAuthServerMetadata(createAuth(c.env), {
+  oauthProviderAuthServerMetadata(createAuth(c.env, c.req.url), {
     headers: { "Access-Control-Allow-Origin": "*" },
   })(c.req.raw),
 );
 app.get("/api/auth/.well-known/oauth-authorization-server", (c) =>
-  oauthProviderAuthServerMetadata(createAuth(c.env), {
+  oauthProviderAuthServerMetadata(createAuth(c.env, c.req.url), {
     headers: { "Access-Control-Allow-Origin": "*" },
   })(c.req.raw),
 );
@@ -232,8 +229,8 @@ for (const path of [
   app.get(path, (c) => {
     c.header("Access-Control-Allow-Origin", "*");
     return c.json({
-      resource: new URL(c.env.APP_URL).origin + "/mcp",
-      authorization_servers: [new URL(c.env.APP_URL).origin + "/api/auth"],
+      resource: applicationOrigin(c.req.url) + "/mcp",
+      authorization_servers: [applicationOrigin(c.req.url) + "/api/auth"],
       scopes_supported: SCOPES,
       bearer_methods_supported: ["header"],
     });

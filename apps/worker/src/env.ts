@@ -6,7 +6,6 @@ export interface Env {
   GARMIN_AUTH: DurableObjectNamespace;
   OAUTH_COORDINATOR: DurableObjectNamespace;
   SYNC_WORKFLOW: Workflow<{ runId: string }>;
-  APP_URL: string;
   BETTER_AUTH_SECRET: string;
   PROVIDER_ENCRYPTION_KEY?: string;
   PROVIDER_ENCRYPTION_KEY_PREVIOUS?: string;

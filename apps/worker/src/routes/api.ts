@@ -7,6 +7,7 @@ import type { Owner } from "../../../../packages/shared/src";
 import { ServiceError } from "../lib/errors";
 import { pruneSyncHistory } from "../services/sync-history";
 import { createAuth } from "../auth/config";
+import { applicationOrigin } from "../lib/origin";
 import { stringArray } from "../auth/mcp";
 import { createPat } from "../auth/pat";
 import { createPatSchema } from "../../../../packages/shared/src";
@@ -79,10 +80,14 @@ apiRoutes.get("/activities", async (c) => {
 apiRoutes.get("/activities/heatmap", async (c) => {
   const today = dateInZone(APP_TIMEZONE);
   const currentYear = Number(today.slice(0, 4));
-  const year = parsed(
-    z.coerce.number().int().min(1970).max(currentYear),
-    c.req.query("year") || currentYear,
-  );
+  const requestedYear = c.req.query("year");
+  const year =
+    requestedYear === undefined
+      ? null
+      : parsed(
+          z.coerce.number().int().min(1970).max(currentYear),
+          requestedYear,
+        );
   return c.json({
     data: await activityHeatmap(c.env, c.get("owner").id, year, today),
     requestId: c.get("requestId"),
@@ -399,7 +404,7 @@ apiRoutes.get("/settings", async (c) => {
       }),
       mapTileUrl: OSM_TILE_URL,
       timezone: APP_TIMEZONE,
-      mcpUrl: new URL(c.env.APP_URL).origin + "/mcp",
+      mcpUrl: applicationOrigin(c.req.url) + "/mcp",
     },
     requestId: c.get("requestId"),
   });
@@ -452,7 +457,7 @@ apiRoutes.post("/mcp/pats", async (c) => {
   const input = parsed(createPatSchema, await body(c.req));
   return c.json(
     {
-      data: await createPat(c.env, c.get("owner").id, input),
+      data: await createPat(c.env, c.get("owner").id, input, c.req.url),
       requestId: c.get("requestId"),
     },
     201,
@@ -503,7 +508,7 @@ apiRoutes.get("/oauth/request", async (c) => {
   const query = new URLSearchParams(
     [...params].filter(([key]) => signed.has(key)),
   ).toString();
-  const auth = createAuth(c.env);
+  const auth = createAuth(c.env, c.req.url);
   const { secret } = await auth.$context;
   if (!(await verifyOAuthQueryParams(query, secret)))
     throw new ServiceError("INVALID_AUTHORIZATION_REQUEST");

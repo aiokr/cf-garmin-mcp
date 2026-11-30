@@ -1,3 +1,4 @@
+import { applicationOrigin } from "../lib/origin";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
@@ -365,11 +366,10 @@ export async function mcpResponse(
   env: Env,
   request: Request,
 ): Promise<Response> {
-  if (new URL(request.url).host !== new URL(env.APP_URL).host)
-    return Response.json({ error: "invalid_host" }, { status: 403 });
+  const applicationUrl = applicationOrigin(request.url);
   const origin = request.headers.get("Origin");
   const allowed = [
-    new URL(env.APP_URL).origin,
+    applicationUrl,
     ...(env.MCP_ALLOWED_ORIGINS || "").split(",").filter(Boolean),
   ];
   if (origin && !allowed.includes(origin))
@@ -393,7 +393,7 @@ export async function mcpResponse(
   } catch {
     headers.set(
       "WWW-Authenticate",
-      `Bearer resource_metadata="${new URL(env.APP_URL).origin}/.well-known/oauth-protected-resource/mcp"`,
+      `Bearer resource_metadata="${applicationUrl}/.well-known/oauth-protected-resource/mcp"`,
     );
     return Response.json({ error: "invalid_token" }, { status: 401, headers });
   }

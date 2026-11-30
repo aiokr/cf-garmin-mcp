@@ -12,13 +12,15 @@ InstanceGuard 持久化限制初始化每分钟 5 次、登录 10 次、OAuth �
 
 生产使用 HTTPS、Secure/HttpOnly/SameSite=Lax Cookie、Origin 校验、no-store、CSP 和请求体/区间/分页上限。公网应用密码重置和注册端点均不开放。业务错误仅含稳定 code/requestId，不返回上游响应和内部栈；应用 logger 和 Cloudflare observability 默认关闭，无内置遥测。启用平台日志前自行检查采集字段。
 
+应用以 Worker 收到的请求 URL 为当前 origin，不读取固定 `APP_URL`，也不信任 Origin、Forwarded 或 X-Forwarded-* 来生成地址。Cloudflare 负责将已绑定域名的请求路由到 Worker；仅 localhost、127.0.0.1 和 IPv6 回环地址允许开发用 HTTP。浏览器写操作仍要求 Origin 与当前请求地址相同，MCP 仍校验 Origin 和 token 的 resource，允许多个入口不代表允许任意跨站调用。
+
 ## Garmin
 
 原始密码/API Key 只来自 Cloudflare Secret bindings（模板由 `.dev.vars.example` 提示，只填所选模式的一组；本地为 gitignore 的 .dev.vars），Owner 登录后仍须在设置页连接和完成 MFA；数据库仅存 AES-256-GCM 衍生 token，随机 96-bit IV、版本化 key，AAD 绑定 Owner/connection/provider/region/purpose。原始凭据和 MFA code 不记录日志或写入浏览器存储。
 
 MFA pending Cookie 加密保存在 DO，随机 challenge 绑定原会话，TTL 10 分钟、最多 5 次。配置或区服变更须重新验证，不同账号不能沿用旧连接。断开后清除密文和临时状态，暂停同步；环境凭据存在也不能自动重绑。
 
-FIT 为私有 R2 对象，所有读取经 Owner 或 scope/归属校验。解析验证结构、CRC、大小、压缩比例和 SHA-256，轨迹从 Web 单独请求。OSM 瓦片请求会暴露浏览区域给瓦片提供方，GPS 轨迹本身在本应用渲染，不上传。
+FIT 为私有 R2 对象，所有读取经 Owner 或 scope/归属校验。解析验证结构、CRC、大小、压缩比例和 SHA-256，轨迹从 Web 单独请求。OSM 瓦片请求会暴露浏览区域给瓦片提供方，GPS 轨迹本身在本应用渲染，不上传。底图请求单独使用 `strict-origin` 来源策略以满足 OSM 的识别要求，只发送站点 origin，不发送活动路径、编号或查询参数；其他请求保留页面的 `no-referrer` 策略。
 
 ## MCP
 

@@ -4,7 +4,7 @@
 
 ## 本地
 
-Node.js 24.12+，pnpm 10.33.0。运行 `pnpm install --frozen-lockfile` → `pnpm secrets:local` → `pnpm db:migrate:local` → `pnpm dev`。规范 origin 为 `http://localhost:8787`，其他端口/127.0.0.1 的写请求不接受。生产 HTTPS Cookie 启用 Secure/HttpOnly/SameSite=Lax；本地 HTTP 仅为开发关闭 Secure。
+Node.js 24.12+，pnpm 10.33.0。运行 `pnpm install --frozen-lockfile` → `pnpm secrets:local` → `pnpm db:migrate:local` → `pnpm dev`。地址按当前请求自动识别，支持 localhost、127.0.0.1、IPv6 回环地址及不同开发端口；浏览器写操作的 Origin 必须与当前访问地址一致。生产 HTTPS Cookie 启用 Secure/HttpOnly/SameSite=Lax；仅回环地址允许开发用 HTTP 并关闭 Secure。
 
 ## 按钮部署与资源自动准备
 
@@ -12,7 +12,7 @@ Node.js 24.12+，pnpm 10.33.0。运行 `pnpm install --frozen-lockfile` → `pnp
 
 Workers Builds 中 `pnpm run deploy` 首先运行 `scripts/prepare-deploy.mjs`，使用构建环境的 `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN`（D1 Write、Workers R2 Storage Write、Workers Scripts Write）。平台已预建的资源直接复用；D1 UUID 尚未分配时按配置的准确名称查找或创建数据库，再写入实际 UUID；R2 不存在时自动创建私有 Bucket，已有 Bucket 必须关闭 r2.dev 和公共自定义域名。脚本不删除数据库/对象，不会替换明确配置但已失效的 D1 UUID，权限不足会停止部署。
 
-`APP_URL` 保留默认 `http://localhost:8787` 即可，prepare 脚本查询账户子域名并自动生成正式的 HTTPS workers.dev 地址；仅自定义域名时改为实际 HTTPS origin（无子路径），显式的生产地址会保留。构建变量 `APP_URL`、`GARMIN_AUTH_MODE`、`GARMIN_REGION` 可覆盖本次运行配置。`PROVIDER_KEY_VERSION` 保留默认 `1`，仅轮换 Garmin token 加密密钥时按维护流程递增。日期统计与展示固定使用内置 `Asia/Shanghai`，地图固定使用内置 OSM 默认底图 `https://tile.openstreetmap.org/{z}/{x}/{y}.png`；Cloudflare 配置无需填写 `APP_TIMEZONE` 或 `OSM_TILE_URL`，也不通过环境变量覆盖它们。实例非敏感配置仅写入已忽略的 `wrangler.local.jsonc`，不修改公共 `wrangler.jsonc`；不写入 API Token、Garmin Secret 或自动生成的内部 Secret。内部认证/加密密钥按缺失创建到 Worker Secret，已有值保留。配置准备成功后才进行校验、远程迁移和发布；构建工作区的修改不会自动提交到 Git。
+无需配置 `APP_URL`：认证、Cookie、OAuth discovery 和 MCP 地址均按当前请求 URL 自动生成，支持 workers.dev 和已绑定的 HTTPS 自定义域名。旧 `APP_URL` 构建/运行变量不再生效，prepare 会清理实例配置中的旧值，也不再查询 workers.dev 子域名。构建变量 `GARMIN_AUTH_MODE`、`GARMIN_REGION` 可覆盖本次运行配置。`PROVIDER_KEY_VERSION` 保留默认 `1`，仅轮换 Garmin token 加密密钥时按维护流程递增。日期统计与展示固定使用内置 `Asia/Shanghai`，地图固定使用内置 OSM 默认底图 `https://tile.openstreetmap.org/{z}/{x}/{y}.png`；Cloudflare 配置无需填写 `APP_TIMEZONE` 或 `OSM_TILE_URL`，也不通过环境变量覆盖它们。实例非敏感配置仅写入已忽略的 `wrangler.local.jsonc`，不修改公共 `wrangler.jsonc`；不写入 API Token、Garmin Secret 或自动生成的内部 Secret。内部认证/加密密钥按缺失创建到 Worker Secret，已有值保留。配置准备成功后才进行校验、远程迁移和发布；构建工作区的修改不会自动提交到 Git。
 
 账户需先启用 R2；自动建 Bucket 不能代替服务开通。同一账户多个实例必须使用不同的 D1/R2/Workflow 名称。资源自动准备已有模拟测试覆盖资源创建、重复复用、平台预建、权限错误、私有访问及配置隔离；这些证据不等于免密钥初始化或内部 Secret 持久化已通过真实云端验收。完整按钮、Secret 首次生成/重复部署保留和 Workflows 创建仍需独立账户真实验收。
 
@@ -23,7 +23,7 @@ pnpm exec wrangler login
 pnpm deploy:config
 ```
 
-`pnpm deploy:config` 离线从公共模板创建 `wrangler.local.jsonc`，已有文件保持不变。修改这份实例配置：按账号选择 Garmin 模式和区域；新实例的 D1 UUID 保留占位值，prepare 自动查找或创建资源并写入真实 ID；已有实例可填写其真实 UUID。`APP_URL` 默认 `http://localhost:8787` 不必修改，prepare 会自动生成线上 workers.dev 地址；仅自定义域名时填写实际 HTTPS origin（无子路径）。`PROVIDER_KEY_VERSION` 默认 `1` 不必修改，只有密钥轮换时才递增。时区与地图底图使用内置固定默认值，无需填写。资源名称冲突时同时调整 Worker、Bucket 和 Workflow 名称。R2 保持私有，不启用 r2.dev 或公共域名。预览 URL 默认关闭；检查自定义域名和 workers.dev 两个入口。
+`pnpm deploy:config` 离线从公共模板创建 `wrangler.local.jsonc`，已有文件保持不变。修改这份实例配置：按账号选择 Garmin 模式和区域；新实例的 D1 UUID 保留占位值，prepare 自动查找或创建资源并写入真实 ID；已有实例可填写其真实 UUID。访问地址自动识别，无需填写。`PROVIDER_KEY_VERSION` 默认 `1` 不必修改，只有密钥轮换时才递增。时区与地图底图使用内置固定默认值，无需填写。资源名称冲突时同时调整 Worker、Bucket 和 Workflow 名称。R2 保持私有，不启用 r2.dev 或公共域名。预览 URL 默认关闭；检查自定义域名和 workers.dev 两个入口。
 
 ```sh
 # 本地部署复用 wrangler login；单账户时无需额外配置账户 ID 或 API Token。
@@ -33,17 +33,22 @@ pnpm exec wrangler secret put GARMIN_PERSONAL_API_KEY --config wrangler.local.js
 # 或 credentials 模式：
 # pnpm exec wrangler secret put GARMIN_EMAIL --config wrangler.local.jsonc
 # pnpm exec wrangler secret put GARMIN_PASSWORD --config wrangler.local.jsonc
-pnpm build
 pnpm run deploy
 ```
 
-Cloudflare 部署脚本安全随机生成缺失的 `BETTER_AUTH_SECRET` 和独立 32 字节 base64 `PROVIDER_ENCRYPTION_KEY`，持久保存为 Worker Secret；重建和重复部署保留已有值，不自动轮换。请勿删除，provider 加密密钥应单独备份。模板通过 `.dev.vars.example` 提示 Garmin API Key 或账号密码，只填写 `GARMIN_AUTH_MODE` 所选模式的一组，两种模式不能共存。首次 Owner 创建无需 `BOOTSTRAP_SECRET`。密码按原始字符串提供；不要写入普通 vars、Git、命令参数或日志。生产部署脚本拒绝全零 D1 UUID、localhost/占位 APP_URL 和错误模式/区域。
+Cloudflare 部署脚本安全随机生成缺失的 `BETTER_AUTH_SECRET` 和独立 32 字节 base64 `PROVIDER_ENCRYPTION_KEY`，持久保存为 Worker Secret；重建和重复部署保留已有值，不自动轮换。请勿删除，provider 加密密钥应单独备份。模板通过 `.dev.vars.example` 提示 Garmin API Key 或账号密码，只填写 `GARMIN_AUTH_MODE` 所选模式的一组，两种模式不能共存。首次 Owner 创建无需 `BOOTSTRAP_SECRET`。密码按原始字符串提供；不要写入普通 vars、Git、命令参数或日志。生产部署脚本拒绝全零 D1 UUID 和错误模式/区域。
 
-本地 CLI 的 `pnpm run deploy` 同样强制准备资源与内部 Secret，自动通过 Wrangler 官方 `whoami --json` 和 `auth token --json` 复用现有登录态（含 OAuth 续期），无需另建 API Token。令牌只在子进程管道和当前进程内存中传递，不写入项目配置或输出到部署日志；认证查询禁用 Wrangler 磁盘日志。单账户时自动识别目标；零个或多个账户时停止，要求用 `CLOUDFLARE_ACCOUNT_ID` 或 `account_id` 明确指定，显式配置与环境账户冲突时拒绝部署。Workers Builds / CI 仍须提供账户 ID 与 API Token，不读取本机 OAuth 登录态。如只需提前准备资源，可执行 `pnpm deploy:prepare`。部署脚本在配置校验通过后对 **DB binding** 应用迁移，再发布单 Worker；无需 Git commit/push，使用当前本地文件。根配置包含 Static Assets、D1、R2、三类 DO、SyncWorkflow 和 Cron。Workflows 的实际创建及官方自动资源配置兼容性仍需在独立账户验证。
+本地 CLI 的 `pnpm run deploy` 先重新构建 Vue，再强制准备资源与内部 Secret，避免直接发布旧的 `dist/web`。它自动通过 Wrangler 官方 `whoami --json` 和 `auth token --json` 复用现有登录态（含 OAuth 续期），无需另建 API Token。令牌只在子进程管道和当前进程内存中传递，不写入项目配置或输出到部署日志；认证查询禁用 Wrangler 磁盘日志。单账户时自动识别目标；零个或多个账户时停止，要求用 `CLOUDFLARE_ACCOUNT_ID` 或 `account_id` 明确指定，显式配置与环境账户冲突时拒绝部署。Workers Builds / CI 仍须提供账户 ID 与 API Token，不读取本机 OAuth 登录态。如只需提前准备资源，可执行 `pnpm deploy:prepare`。部署脚本在配置校验通过后对 **DB binding** 应用迁移，再发布单 Worker；无需 Git commit/push，使用当前本地文件。根配置包含 Static Assets、D1、R2、三类 DO、SyncWorkflow 和 Cron。Workflows 的实际创建及官方自动资源配置兼容性仍需在独立账户验证。
 
 本地和 CI 均把准备结果保存到 `wrangler.local.jsonc`，校验、远程迁移和发布统一读取它。远程备份/恢复及 Owner 恢复也显式选择该文件，缺失时拒绝回退到公共模板。本地开发、测试、`--local` 维护继续使用 `wrangler.jsonc` 和 `.dev.vars`。不要把实例配置提交到 Git；升级时对照公共模板，将新增绑定、DO 迁移等同步到已有实例配置，脚本不会用模板覆盖它。
 
-部署后立即打开 APP_URL，以名字、邮箱和至少 8 个字符的密码创建唯一 Owner，无需初始化密钥。**任何能访问未初始化实例的人都可能抢先成为 Owner**；初始化前不要分享地址，必要时在全部入口（包括 workers.dev 和自定义域名）限制访问。Origin 校验和限流不证明部署者身份。创建后登录，在设置页连接 Garmin、完成 MFA（如有）并同步。D1 永久初始化标志和单用户约束禁止再次创建；恢复使用维护脚本。
+旧实例配置中的四条默认 Cron 会在 prepare 阶段自动合并为 `0,5,15,30 * * * *`，自定义或禁用的计划保持不变。部署实际读取 `wrangler.local.jsonc`，只更新公共模板不足以更新已有实例。Cron 配额为账户共享，合并后本实例占一个名额；其他 Worker 占满配额时仍须释放一个名额。
+
+部署后立即打开 Worker 的访问地址，以名字、邮箱和至少 8 个字符的密码创建唯一 Owner，无需初始化密钥。**任何能访问未初始化实例的人都可能抢先成为 Owner**；初始化前不要分享地址，必要时在全部入口（包括 workers.dev 和自定义域名）限制访问。Origin 校验和限流不证明部署者身份。创建后登录，在设置页连接 Garmin、完成 MFA（如有）并同步。D1 永久初始化标志和单用户约束禁止再次创建；恢复使用维护脚本。
+
+## 轨迹底图
+
+默认 OSM 底图无需 API Key 或额外部署变量。瓦片出现 `403 Access blocked` 时，检查是否发送了有效的 Referer；OSM 的[瓦片使用政策](https://operations.osmfoundation.org/policies/tiles/)要求网页请求携带来源。地图请求已单独配置 `strict-origin`，仅发送站点域名，不发送活动路径。反向代理或浏览器扩展若移除了来源，仍可能被拦截。底图网络错误不会阻止轨迹线的加载。MapLibre 的 Worker 脚本随前端构建产物一起发布，不依赖外部 CDN 或额外配置。
 
 ## 同步与存储
 
@@ -62,7 +67,7 @@ Cloudflare 部署脚本安全随机生成缺失的 `BETTER_AUTH_SECRET` 和独�
 
 ## MCP
 
-客户端连接 APP_URL + `/mcp`。外部客户端通过 Bearer token 访问，不能读取 Garmin token。HTTP 应用写入仍检查 Origin；OAuth token/register/introspect/revoke 协议端点不依赖 Cookie。浏览器直接调用 MCP 时，可在 `MCP_ALLOWED_ORIGINS` 中配置精确的额外 Origin（逗号分隔），默认只允许应用自身 Origin；无 Origin 的服务端客户端不受该列表影响。
+客户端连接实际访问地址 + `/mcp`，也可从设置页复制当前入口的 MCP 地址。外部客户端通过 Bearer token 访问，不能读取 Garmin token。HTTP 应用写入仍检查 Origin；OAuth token/register/introspect/revoke 协议端点不依赖 Cookie。浏览器直接调用 MCP 时，可在 `MCP_ALLOWED_ORIGINS` 中配置精确的额外 Origin（逗号分隔），默认只允许当前请求的同源调用；无 Origin 的服务端客户端不受该列表影响。OAuth 与 PAT 仍绑定签发时的 MCP resource 地址，切换域名时应在目标地址重新授权或创建 PAT；原地址保持可用时已有 token 继续有效。
 
 OAuth access token 15 分钟，refresh token 最长 30 天，仍受原授权会话、consent 和撤销状态约束。退出或过期的原会话会使相关授权不可用，客户端需重新登录授权。动态注册名称不表示真实身份；核对 client ID、回调地址和 scope。
 
@@ -90,16 +95,18 @@ pnpm restore --local --persist-to .wrangler/restore-test --from .wrangler/backup
 
 ## 发布、升级与回滚
 
-当前 GitHub 仓库按用户要求保持私有、只推送 dev，不合并 main。官方 Deploy 按钮需要公开源仓库；用户决定公开后再在未预建资源的独立账户验收克隆、Secrets、APP_URL、资源绑定、迁移、构建、初始化、MCP 和真实同步。按钮存在不代表一键部署已成功。
+当前 GitHub 仓库按用户要求保持私有、只推送 dev，不合并 main。官方 Deploy 按钮需要公开源仓库；用户决定公开后再在未预建资源的独立账户验收克隆、Secrets、多入口地址、资源绑定、迁移、构建、初始化、MCP 和真实同步。按钮存在不代表一键部署已成功。
 
-当前所有开发阶段的数据库迁移已合并为 `apps/worker/migrations/20261129-001.sql`。新数据库和已有数据库统一采用这一个文件：
+数据库迁移以 `apps/worker/migrations/20261129-001.sql` 为初始化基线，后续按日期追加增量迁移，禁止修改已部署的基线文件：
 
-- 新数据库：运行普通迁移命令，由该文件直接创建当前完整结构。
+- 新数据库：运行普通迁移命令，按顺序应用基线和全部增量迁移。
 - 已经应用旧迁移、结构与当前基线一致的数据库：先运行 `pnpm db:baseline --remote`（本地使用 `pnpm db:baseline --local`），核对完整 schema 后统一迁移记录；后续普通迁移会识别 `20261129-001.sql` 已应用。
 
 对齐命令先比较所有业务表、索引和触发器，并将原迁移记录与结构保存到 Git 忽略的 `.wrangler/migration-baselines/`（目录 0700、文件 0600），然后只更新 `d1_migrations`，将已知的旧记录合并为一条新基线记录，不重建业务表或清空数据。结构不一致或存在未知迁移记录时停止，不能跳过校验直接标记成功。远端操作只使用 `wrangler.local.jsonc` 中的 DB；命令不发布 Worker。
 
 后续迁移使用 `YYYYMMDD-NNN.sql` 命名，例如 `20261129-002.sql`；同日序号递增。普通备份恢复仍按前文流程进行。
+
+`20261130-001.sql` 新增可空的活动 `eventType` 字段，普通部署会自动应用；本地执行 `pnpm db:migrate:local`。已有数据、活动 ID 和 FIT 索引均保留。字段保存 Garmin 返回的分类 key，例如 `race` 和 `training`；历史记录初始为空，需在设置页选择“运动记录”及对应历史范围重新同步。没有分类的活动不会根据名称猜测为比赛；某天任一活动为 `race` 时，首页热力图显示橙色 `#e69d65`。仅更新分类不会让已归档的 FIT 重新下载。`db:baseline` 仅用于旧迁移历史对齐，应在应用增量迁移前完成，已升级的数据库无需再次运行。
 
 升级前备份 D1/R2 和独立 key，恢复到隔离目标测试。认证迁移由 Better Auth 官方 getMigrations 生成；运行 `node scripts/generate-auth-schema.mjs --check` 检查漂移，新变更按上述日期编号生成新迁移，禁止覆写已部署迁移。迁移必须向后兼容；Worker rollback 不会回滚数据库。数据回滚在维护状态下完成，验证后再开放流量。
 

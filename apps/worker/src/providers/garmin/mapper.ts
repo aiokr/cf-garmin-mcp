@@ -22,6 +22,19 @@ export function mapActivity(raw: unknown, timezone = "UTC") {
       (/[zZ]|[+-]\d\d:\d\d$/.test(timestamp) ? "" : "Z"),
   );
   if (!Number.isFinite(time)) return null;
+  const eventType =
+    [
+      value.eventType,
+      value.eventTypeDTO,
+      summary.eventType,
+      summary.eventTypeDTO,
+    ]
+      .map((event) =>
+        text(typeof event === "string" ? event : nested(event, "typeKey"))
+          .trim()
+          .slice(0, 64),
+      )
+      .find(Boolean) || null;
   const local =
     text(value.startTimeLocal).slice(0, 10) ||
     new Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(
@@ -30,6 +43,7 @@ export function mapActivity(raw: unknown, timezone = "UTC") {
   return {
     external_activity_id: String(id),
     sport_type: text(nested(value.activityType, "typeKey"), "other"),
+    eventType,
     name: text(value.activityName, "未命名运动"),
     start_time_utc: new Date(time).toISOString(),
     local_date: local,

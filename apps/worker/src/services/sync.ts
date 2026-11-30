@@ -122,7 +122,10 @@ export async function syncActivityPage(
     const activity = mapActivity(value, APP_TIMEZONE);
     if (!activity) throw new ServiceError("INVALID_ACTIVITY_RESPONSE", 502);
     const id = activity.external_activity_id;
-    const hash = await sha256(JSON.stringify(activity));
+    // Event categorization is summary metadata, not a change to the FIT file.
+    // Excluding it also preserves pre-migration hashes for existing archives.
+    const { eventType: _eventType, ...fileSummary } = activity;
+    const hash = await sha256(JSON.stringify(fileSummary));
     const now = new Date().toISOString();
     const previous = await env.DB.prepare(
       "SELECT a.source_hash FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE a.id=? AND c.user_id=?",
@@ -140,7 +143,11 @@ export async function syncActivityPage(
           ",",
         )}) ON CONFLICT(id) DO UPDATE SET connection_id=excluded.connection_id,${fields
         .filter((field) => field !== "external_activity_id")
-        .map((field) => `${field}=excluded.${field}`)
+        .map((field) =>
+          field === "eventType"
+            ? "eventType=COALESCE(excluded.eventType,activities.eventType)"
+            : `${field}=excluded.${field}`,
+        )
         .join(
           ",",
         )},synced_at=excluded.synced_at,source_hash=excluded.source_hash`,

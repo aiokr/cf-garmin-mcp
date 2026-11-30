@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { Button } from "base-ui-vue";
 import type {
   ActivityHeatmap,
@@ -10,15 +10,18 @@ import { activityCalendar, activityLevel } from "../lib/activity-heatmap";
 import { duration, numeric } from "../lib/format";
 
 const props = defineProps<{ today: string; refreshKey: number }>();
-const year = ref(Number(props.today.slice(0, 4)));
+const year = ref<number | null>(null);
 const data = ref<ActivityHeatmap | null>(null);
 const loading = ref(false);
 const error = ref("");
 const focusDate = ref("");
 let requestId = 0;
-const years = ref([year.value]);
+const years = ref([Number(props.today.slice(0, 4))]);
+const plot = ref<HTMLElement | null>(null);
 const calendar = computed(() =>
-  activityCalendar(year.value, data.value?.days || []),
+  data.value
+    ? activityCalendar(data.value.start, data.value.end, data.value.days)
+    : { cells: [], weekCount: 54 },
 );
 const today = computed(() => data.value?.today || props.today);
 const totalCount = computed(
@@ -31,15 +34,15 @@ const totalSeconds = computed(() => {
     ? known.reduce((sum, day) => sum + day.durationSeconds!, 0)
     : null;
 });
-const defaultFocus = computed(() =>
-  today.value.startsWith(String(year.value))
-    ? today.value
-    : `${year.value}-12-31`,
-);
+const defaultFocus = computed(() => {
+  const end = data.value?.end || today.value;
+  return end < today.value ? end : today.value;
+});
 function description(day: ActivityHeatmapDay) {
   if (day.date > today.value) return `${day.date} · 尚未到来`;
   if (!day.count) return `${day.date} · 无已同步运动记录`;
-  return `${day.date} · ${day.count} 次运动 · ${duration(day.durationSeconds)} · ${numeric(day.distanceM === null ? null : day.distanceM / 1000, 2)} km`;
+  const races = day.raceCount > 0 ? ` · ${day.raceCount} 场比赛` : "";
+  return `${day.date} · ${day.count} 次运动${races} · ${duration(day.durationSeconds)} · ${numeric(day.distanceM === null ? null : day.distanceM / 1000, 2)} km`;
 }
 async function load() {
   const id = ++requestId;
@@ -49,7 +52,7 @@ async function load() {
   data.value = null;
   try {
     const result = await api<ActivityHeatmap>(
-      `/api/v1/activities/heatmap?year=${year.value}`,
+      `/api/v1/activities/heatmap${year.value === null ? "" : `?year=${year.value}`}`,
     );
     if (id !== requestId) return;
     data.value = result;
@@ -58,7 +61,13 @@ async function load() {
     if (id === requestId)
       error.value = e instanceof Error ? e.message : "加载失败";
   } finally {
-    if (id === requestId) loading.value = false;
+    if (id === requestId) {
+      loading.value = false;
+      await nextTick();
+      if (id === requestId && plot.value)
+        plot.value.scrollLeft =
+          year.value === null ? plot.value.scrollWidth : 0;
+    }
   }
 }
 function moveFocus(event: KeyboardEvent, index: number) {
@@ -76,7 +85,9 @@ function moveFocus(event: KeyboardEvent, index: number) {
   const grid = (event.currentTarget as HTMLElement).parentElement;
   grid?.querySelector<HTMLButtonElement>(`[data-date="${next.date}"]`)?.focus();
 }
-watch(() => [year.value, props.refreshKey], load, { immediate: true });
+watch(() => [year.value, props.refreshKey, props.today], load, {
+  immediate: true,
+});
 </script>
 <template>
   <section
@@ -88,12 +99,19 @@ watch(() => [year.value, props.refreshKey], load, { immediate: true });
       <h2 id="activity-heatmap-title">运动热力图</h2>
       <div class="heatmap-years" role="group" aria-label="热力图年份">
         <Button
+          type="button"
+          class="heatmap-year"
+          :aria-pressed="year === null"
+          @click="year = null"
+          >近一年</Button
+        >
+        <Button
           v-for="item in years"
           :key="item"
           type="button"
           class="heatmap-year"
           :aria-pressed="year === item"
-          @click="year = item"
+          @click="year = year === item ? null : item"
           >{{ item }}</Button
         >
       </div>
@@ -115,7 +133,12 @@ watch(() => [year.value, props.refreshKey], load, { immediate: true });
           }}</span
         >
       </div>
-      <div class="heatmap-plot" role="region" aria-label="全年运动日历">
+      <div
+        ref="plot"
+        class="heatmap-plot"
+        role="region"
+        :aria-label="year === null ? '近一年运动日历' : `${year} 年运动日历`"
+      >
         <div
           class="heatmap-calendar"
           :style="{ '--weeks': calendar.weekCount }"
@@ -128,6 +151,7 @@ watch(() => [year.value, props.refreshKey], load, { immediate: true });
                 class="heatmap-cell"
                 :data-date="day.date"
                 :data-level="activityLevel(day)"
+                :data-race="day.raceCount > 0"
                 :data-future="day.date > today"
                 :disabled="day.date > today"
                 :aria-label="description(day)"
@@ -145,12 +169,17 @@ watch(() => [year.value, props.refreshKey], load, { immediate: true });
           </div>
         </div>
       </div>
+      <div class="heatmap-race-legend"><i aria-hidden="true" />比赛</div>
     </template>
   </section>
 </template>
 <style scoped>
 .activity-heatmap {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  height: 244px;
+  overflow: hidden;
 }
 .activity-heatmap h2 {
   font-size: 13px;
@@ -160,13 +189,19 @@ watch(() => [year.value, props.refreshKey], load, { immediate: true });
 }
 .heatmap-heading {
   align-items: flex-start;
+  flex-shrink: 0;
 }
 .heatmap-years {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
   gap: 6px;
   min-width: 0;
+  margin-left: auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.heatmap-years::-webkit-scrollbar,
+.heatmap-plot::-webkit-scrollbar {
+  display: none;
 }
 .heatmap-year {
   flex-shrink: 0;
@@ -191,7 +226,10 @@ watch(() => [year.value, props.refreshKey], load, { immediate: true });
   align-items: baseline;
   flex-wrap: wrap;
   gap: 8px 16px;
-  margin: 18px 23px;
+  flex: 1;
+  align-content: center;
+  min-height: 52px;
+  margin: 12px 23px;
 }
 .heatmap-summary strong {
   font-size: 24px;
@@ -205,26 +243,45 @@ watch(() => [year.value, props.refreshKey], load, { immediate: true });
   color: var(--text-2);
 }
 .heatmap-plot {
-  margin: 0 23px 20px;
+  flex-shrink: 0;
+  height: 103px;
+  margin: 0 23px;
   padding: 4px 3px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.heatmap-race-legend {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 5px;
+  margin: 0 26px 8px;
+  color: var(--text-2);
+  font-size: 10px;
+  line-height: 12px;
+}
+.heatmap-race-legend i {
+  width: 11px;
+  height: 11px;
+  border-radius: 1px;
+  background: var(--accent-warm-300);
 }
 .heatmap-calendar {
-  container-type: inline-size;
-  width: 100%;
-  max-width: calc(var(--weeks) * 14px - 3px);
+  width: max-content;
 }
 .heatmap-days {
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(7, auto);
-  grid-template-columns: repeat(var(--weeks), minmax(0, 1fr));
-  gap: calc(300cqi / (var(--weeks) * 14 - 3));
+  grid-template-rows: repeat(7, 11px);
+  grid-template-columns: repeat(var(--weeks), 11px);
+  gap: 3px;
 }
 .heatmap-cell {
   display: block;
-  width: 100%;
+  width: 11px;
+  height: 11px;
   min-width: 0;
-  aspect-ratio: 1;
   padding: 0;
   border: 0;
   border-radius: 1px;
@@ -242,6 +299,9 @@ watch(() => [year.value, props.refreshKey], load, { immediate: true });
 .heatmap-cell[data-level="4"] {
   background: var(--heatmap-4);
 }
+.heatmap-cell[data-race="true"] {
+  background: var(--accent-warm-300);
+}
 .heatmap-cell[data-future="true"] {
   opacity: 0.35;
   cursor: default;
@@ -255,7 +315,8 @@ watch(() => [year.value, props.refreshKey], load, { immediate: true });
   justify-content: center;
   align-items: center;
   gap: 16px;
-  min-height: 230px;
+  flex: 1;
+  min-height: 0;
   padding: 24px;
   color: var(--text-2);
   font-size: 12px;

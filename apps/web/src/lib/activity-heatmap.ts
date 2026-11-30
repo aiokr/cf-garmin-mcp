@@ -8,10 +8,14 @@ export function activityLevel(day: ActivityHeatmapDay): number {
 }
 
 // UTC arithmetic keeps the calendar independent of the browser's timezone/DST.
-export function activityCalendar(year: number, days: ActivityHeatmapDay[]) {
-  const first = Date.UTC(year, 0, 1);
+export function activityCalendar(
+  start: string,
+  end: string,
+  days: ActivityHeatmapDay[],
+) {
+  const first = Date.parse(`${start}T00:00:00Z`);
   const offset = (new Date(first).getUTCDay() + 6) % 7;
-  const dayCount = (Date.UTC(year + 1, 0, 1) - first) / DAY_MS;
+  const dayCount = (Date.parse(`${end}T00:00:00Z`) - first) / DAY_MS + 1;
   const weekCount = Math.ceil((offset + dayCount) / 7);
   const byDate = new Map(days.map((day) => [day.date, day]));
   const cells = Array.from({ length: weekCount * 7 }, (_, index) => {
@@ -22,6 +26,7 @@ export function activityCalendar(year: number, days: ActivityHeatmapDay[]) {
       byDate.get(date) || {
         date,
         count: 0,
+        raceCount: 0,
         distanceM: null,
         durationSeconds: null,
       }

@@ -9,10 +9,10 @@ for (const name of readdirSync(directory)
   .filter((name) => name.endsWith(".sql"))
   .sort())
   database.exec(readFileSync(new URL(name, directory), "utf8"));
-const options = authOptions({
-  APP_URL: "http://localhost:8787",
-  BETTER_AUTH_SECRET: "schema-generation-only-not-a-runtime-secret",
-});
+const options = authOptions(
+  { BETTER_AUTH_SECRET: "schema-generation-only-not-a-runtime-secret" },
+  "http://localhost:8787",
+);
 const migration = await getMigrations({ ...options, database });
 const sql = await migration.compileMigrations();
 if (process.argv.includes("--check")) {

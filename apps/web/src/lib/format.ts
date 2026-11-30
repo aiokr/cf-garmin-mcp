@@ -3,6 +3,11 @@ export function numeric(value: unknown, digits = 0): string {
     ? value.toLocaleString("zh-CN", { maximumFractionDigits: digits })
     : "—";
 }
+export function relativeDate(date: string, today: string): string {
+  if (date === today) return "今天";
+  if (Date.parse(today) - Date.parse(date) === 86_400_000) return "昨天";
+  return date;
+}
 export function duration(seconds: number | null): string {
   if (seconds === null) return "—";
   const n = Math.round(seconds);

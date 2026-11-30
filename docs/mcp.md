@@ -4,7 +4,7 @@
 
 ## 连接与权限
 
-客户端连接 `APP_URL` + `/mcp`，使用 Streamable HTTP；支持 OAuth 授权或 PAT Key（`Authorization: Bearer <PAT_key>`）。配置步骤见 [README](../README.md#连接-ai-客户端) 和 [自托管文档](self-hosting.md#mcp)。
+客户端连接实际访问地址 + `/mcp`，使用 Streamable HTTP；支持 OAuth 授权或 PAT Key（`Authorization: Bearer <PAT_key>`）。无需配置 `APP_URL`，discovery 自动使用当前请求地址；token 仍绑定签发时的 resource 地址，切换域名需重新授权或创建 PAT。配置步骤见 [README](../README.md#连接-ai-客户端) 和 [自托管文档](self-hosting.md#mcp)。
 
 `tools/list` 只返回当前 token 已具备全部必要 scope 的工具；直接调用工具也会校验权限。下表中的 scope 为必要权限，额外字段权限见后文。
 

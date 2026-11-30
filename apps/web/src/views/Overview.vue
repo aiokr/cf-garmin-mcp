@@ -10,7 +10,7 @@ import Icon from "../components/Icon.vue";
 import EmptyState from "../components/EmptyState.vue";
 import ActivityHeatmap from "../components/ActivityHeatmap.vue";
 import ActivityTable from "../components/ActivityTable.vue";
-import { numeric } from "../lib/format";
+import { numeric, relativeDate } from "../lib/format";
 const session = useSession();
 const connections = useConnections();
 const toasts = useToasts();
@@ -189,7 +189,7 @@ onBeforeUnmount(() => clearTimeout(timer));
         </div>
         <div class="recovery-ring">
           <Icon name="training" :size="28" />
-          <strong>{{ numeric(data?.training?.readiness) }}</strong>
+          <strong>{{ numeric(data?.latestReadiness?.value) }}</strong>
           <span>训练准备度</span>
         </div>
         <dl class="recovery-metrics">
@@ -197,14 +197,25 @@ onBeforeUnmount(() => clearTimeout(timer));
             <dt>最大摄氧量</dt>
             <dd>
               {{ numeric(data?.latestVo2max?.value, 1) }}
-              <small v-if="data?.latestVo2max">{{
-                data.latestVo2max.date
-              }}</small>
+              <small
+                v-if="data?.latestVo2max"
+                :title="data.latestVo2max.date"
+                >{{ relativeDate(data.latestVo2max.date, data.date) }}</small
+              >
             </dd>
           </div>
           <div>
             <dt>训练负荷</dt>
-            <dd>{{ numeric(data?.training?.training_load) }}</dd>
+            <dd>
+              {{ numeric(data?.latestTrainingLoad?.value) }}
+              <small
+                v-if="data?.latestTrainingLoad"
+                :title="data.latestTrainingLoad.date"
+                >{{
+                  relativeDate(data.latestTrainingLoad.date, data.date)
+                }}</small
+              >
+            </dd>
           </div>
         </dl>
       </section>

@@ -1,19 +1,12 @@
 import { betterAuth } from "better-auth";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { sha256 } from "../lib/crypto.ts";
+import { applicationOrigin } from "../lib/origin.ts";
 import type { Env } from "../env";
 
-export function authOptions(env: Env) {
-  const baseURL = new URL(env.APP_URL);
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(baseURL.hostname);
-  if (
-    (!local && baseURL.protocol !== "https:") ||
-    baseURL.pathname !== "/" ||
-    baseURL.username ||
-    baseURL.password
-  ) {
-    throw new Error("Invalid application origin");
-  }
+export function authOptions(env: Env, requestUrl: string) {
+  const baseURL = new URL(applicationOrigin(requestUrl));
+  const secure = baseURL.protocol === "https:";
   if (!env.BETTER_AUTH_SECRET || env.BETTER_AUTH_SECRET.length < 32)
     throw new Error("Missing authentication secret");
   return {
@@ -39,11 +32,11 @@ export function authOptions(env: Env) {
       cookieCache: { enabled: false },
     },
     advanced: {
-      useSecureCookies: !local,
+      useSecureCookies: secure,
       defaultCookieAttributes: {
         httpOnly: true,
         sameSite: "lax" as const,
-        secure: !local,
+        secure,
       },
     },
     rateLimit: {
@@ -94,6 +87,6 @@ export function authOptions(env: Env) {
   };
 }
 
-export function createAuth(env: Env) {
-  return betterAuth(authOptions(env));
+export function createAuth(env: Env, requestUrl: string) {
+  return betterAuth(authOptions(env, requestUrl));
 }

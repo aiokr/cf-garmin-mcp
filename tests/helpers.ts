@@ -17,7 +17,7 @@ export async function fixture() {
   const user = await env.DB.prepare('SELECT id FROM "user"').first<{
     id: string;
   }>();
-  const response = await createAuth(env).api.signInEmail({
+  const response = await createAuth(env, origin).api.signInEmail({
     body: {
       email: "fixture@example.test",
       password: "Fixture-test-password-2026!",

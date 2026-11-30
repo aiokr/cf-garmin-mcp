@@ -299,21 +299,24 @@ test("first deployment writes resolved instance values only to the ignored confi
   const local = readDeployConfig(readFileSync(path, "utf8"));
   assert.equal(local.account_id, accountId);
   assert.equal(local.d1_databases[0].database_id, databaseId);
-  assert.equal(
-    local.vars.APP_URL,
-    "https://cf-garmin-mcp.test-account.workers.dev",
-  );
+  assert.equal(local.vars.APP_URL, undefined);
   if (process.platform !== "win32")
     assert.equal(statSync(path).mode & 0o777, 0o600);
 });
 
-test("existing local instance names, origin and database are reused across preparations", async (t) => {
+test("existing instance resources are reused and legacy origin and schedules are migrated across preparations", async (t) => {
   const root = projectFixture(t);
   const path = join(root, "wrangler.local.jsonc");
   const existing = fixture((config) => {
     config.account_id = accountId;
     config.name = "my-instance";
     config.vars.APP_URL = "https://my-instance.test";
+    config.triggers.crons = [
+      "*/30 * * * *",
+      "5 * * * *",
+      "15 2 * * *",
+      "30 2 * * SUN",
+    ];
     config.d1_databases[0].database_name = "my-db";
     config.d1_databases[0].database_id = databaseId;
     config.r2_buckets[0].bucket_name = "my-private-files";
@@ -330,7 +333,8 @@ test("existing local instance names, origin and database are reused across prepa
   await prepareDeployFile({ root, env, api: mock.api });
   const local = readDeployConfig(readFileSync(path, "utf8"));
   assert.equal(local.name, "my-instance");
-  assert.equal(local.vars.APP_URL, "https://my-instance.test");
+  assert.equal(local.vars.APP_URL, undefined);
+  assert.deepEqual(local.triggers.crons, ["0,5,15,30 * * * *"]);
   assert.equal(local.r2_buckets[0].bucket_name, "my-private-files");
   assert.equal(local.workflows[0].name, "my-sync-workflow");
   assert.equal(
@@ -387,16 +391,13 @@ test("cloud build preparation also writes only the instance file", async (t) => 
   assert.equal(readFileSync(join(root, "wrangler.jsonc"), "utf8"), template);
 });
 
-test("new account creates D1 and private R2, resolves origin and preserves unrelated bindings", async () => {
+test("new account creates D1 and private R2 without a fixed origin and preserves unrelated bindings", async () => {
   const mock = cloud();
   const text = await prepareDeploy({ text: template, env, api: mock.api });
   const config = readDeployConfig(text);
   validateDeployConfig(config);
   assert.equal(config.account_id, accountId);
-  assert.equal(
-    config.vars.APP_URL,
-    "https://cf-garmin-mcp.test-account.workers.dev",
-  );
+  assert.equal(config.vars.APP_URL, undefined);
   assert.equal(config.d1_databases[0].database_id, databaseId);
   assert.equal(config.d1_databases[0].binding, "DB");
   assert.equal(config.d1_databases[0].migrations_dir, "apps/worker/migrations");
@@ -546,10 +547,7 @@ test("build configuration overrides are applied without copying secrets into Wra
   });
   const config = readDeployConfig(text);
   assert.equal(config.name, "renamed-worker");
-  assert.equal(
-    config.vars.APP_URL,
-    "https://renamed-worker.test-account.workers.dev",
-  );
+  assert.equal(config.vars.APP_URL, undefined);
   assert.equal(config.vars.GARMIN_REGION, "GLOBAL");
   assert.equal(config.vars.GARMIN_AUTH_MODE, "personal_api");
   assert.equal(config.vars.APP_TIMEZONE, undefined);
@@ -558,7 +556,7 @@ test("build configuration overrides are applied without copying secrets into Wra
   assert.equal(text.includes("must-not-appear-in-config"), false);
 });
 
-test("explicit production origin is preserved without requesting a workers.dev subdomain", async () => {
+test("legacy APP_URL build variable is ignored without requesting a workers.dev subdomain", async () => {
   const mock = cloud();
   const config = readDeployConfig(
     await prepareDeploy({
@@ -567,7 +565,7 @@ test("explicit production origin is preserved without requesting a workers.dev s
       api: mock.api,
     }),
   );
-  assert.equal(config.vars.APP_URL, "https://garmin.test");
+  assert.equal(config.vars.APP_URL, undefined);
   assert.equal(
     mock.calls.some((call) => call.resource === "/workers/subdomain"),
     false,
@@ -842,13 +840,13 @@ test("Cloudflare transport sends multipart upload without a JSON content-type", 
   await api("/workers/scripts/test", { method: "PUT", body });
 });
 
-test("deploy entry always provisions keys and Cloudflare template prompts only Garmin secrets", () => {
+test("deploy entry rebuilds web assets before provisioning keys and Cloudflare template prompts only Garmin secrets", () => {
   const pkg = JSON.parse(
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),
   );
   assert.ok(
     pkg.scripts.deploy.startsWith(
-      "node scripts/prepare-deploy.mjs --provision &&",
+      "pnpm build:web && node scripts/prepare-deploy.mjs --provision &&",
     ),
   );
   const example = readFileSync(
@@ -868,13 +866,14 @@ test("deploy entry always provisions keys and Cloudflare template prompts only G
     "PROVIDER_ENCRYPTION_KEY",
     "APP_TIMEZONE",
     "OSM_TILE_URL",
+    "APP_URL",
   ])
     assert.equal(name in pkg.cloudflare.bindings, false);
   const config = readDeployConfig(template);
   assert.equal(config.vars.APP_TIMEZONE, undefined);
   assert.equal(config.vars.OSM_TILE_URL, undefined);
   assert.equal(config.vars.PROVIDER_KEY_VERSION, "1");
-  for (const name of ["APP_URL", "PROVIDER_KEY_VERSION"]) {
+  for (const name of ["PROVIDER_KEY_VERSION"]) {
     assert.match(pkg.cloudflare.bindings[name].description, /默认/);
     assert.match(pkg.cloudflare.bindings[name].description, /无需修改|不修改/);
   }

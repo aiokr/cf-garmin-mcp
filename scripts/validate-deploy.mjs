@@ -26,21 +26,6 @@ export function validateDeployConfig(
   config,
   { allowUnprovisioned = false } = {},
 ) {
-  const url = new URL(config.vars?.APP_URL);
-  if (
-    url.protocol !== "https:" ||
-    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
-    url.hostname === "example.com" ||
-    url.hostname.endsWith(".example.com") ||
-    url.pathname !== "/" ||
-    url.search ||
-    url.hash ||
-    url.username ||
-    url.password
-  )
-    throw new Error(
-      "Set APP_URL to your actual HTTPS origin before deploying.",
-    );
   const databases = config.d1_databases?.filter((db) => db.binding === "DB");
   const buckets = config.r2_buckets?.filter(
     (bucket) => bucket.binding === "FIT_BUCKET",

@@ -246,26 +246,29 @@ export async function prepareDeploy({ text, env = {}, api, log = () => {} }) {
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(config.name || ""))
     throw new Error("Set a valid Worker name before deploying.");
   for (const name of [
-    "APP_URL",
     "PROVIDER_KEY_VERSION",
     "GARMIN_AUTH_MODE",
     "GARMIN_REGION",
   ]) {
     if (env[name]) patch(["vars", name], env[name]);
   }
-  // An explicit production origin is preserved; only the local default is derived.
-  if (config.vars?.APP_URL === "http://localhost:8787") {
-    if (config.workers_dev === false)
-      throw new Error("Set APP_URL explicitly when workers_dev is disabled.");
-    const { subdomain } = await api("/workers/subdomain");
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(subdomain || ""))
-      throw new Error(
-        "Enable a workers.dev subdomain in Cloudflare or set an explicit HTTPS APP_URL.",
-      );
-    patch(
-      ["vars", "APP_URL"],
-      `https://${config.name}.${subdomain}.workers.dev`,
-    );
+  // Remove the legacy fixed URL from existing instance configs as well.
+  // Each request now determines its own application origin.
+  if (config.vars?.APP_URL !== undefined) patch(["vars", "APP_URL"], undefined);
+  // Existing instance files predate the merged scheduler in the public template.
+  // Migrate only the known old defaults; preserve custom or disabled schedules.
+  const legacyCrons = [
+    "*/30 * * * *",
+    "5 * * * *",
+    "15 2 * * *",
+    "30 2 * * SUN",
+  ];
+  if (
+    config.triggers?.crons?.length === legacyCrons.length &&
+    legacyCrons.every((cron) => config.triggers.crons.includes(cron))
+  ) {
+    patch(["triggers", "crons"], ["0,5,15,30 * * * *"]);
+    log("Migrated legacy sync schedules to one Cron trigger.");
   }
   validateDeployConfig(config, { allowUnprovisioned: true });
   const databaseIndex = config.d1_databases.findIndex(
@@ -340,7 +343,9 @@ export async function prepareDeploy({ text, env = {}, api, log = () => {} }) {
     );
   validateDeployConfig(config);
   await prepareWorkerSecrets({ config, env, api, log });
-  log(`Deployment resources ready. APP_URL=${config.vars.APP_URL}`);
+  log(
+    "Deployment resources ready. Application URL is detected from each request.",
+  );
   return text;
 }
 

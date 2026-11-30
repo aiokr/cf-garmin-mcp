@@ -13,7 +13,6 @@
     "run_worker_first": true,
   },
   "vars": {
-    "APP_URL": "http://localhost:8787",
     "GARMIN_AUTH_MODE": "credentials",
     "GARMIN_REGION": "CN",
     "PROVIDER_KEY_VERSION": "1",

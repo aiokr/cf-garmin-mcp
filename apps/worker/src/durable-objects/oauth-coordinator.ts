@@ -38,7 +38,7 @@ export class OAuthCoordinator extends DurableObject<Env> {
         ]);
         return Response.json({ revoked: true });
       }
-      return createAuth(this.env).handler(request);
+      return createAuth(this.env, request.url).handler(request);
     } finally {
       release();
     }

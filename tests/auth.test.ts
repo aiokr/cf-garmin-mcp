@@ -256,7 +256,7 @@ describe.sequential("single-owner lifecycle in Workers + D1 + DO", () => {
 
 describe("M0 compatibility probes", () => {
   it("composes the locked Better Auth OAuth Provider against D1", async () => {
-    const auth = betterAuth(authOptions(env));
+    const auth = betterAuth(authOptions(env, origin));
     const context = await auth.$context;
     expect(context.options.plugins?.map((plugin) => plugin.id)).toContain(
       "oauth-provider",

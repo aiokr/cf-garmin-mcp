@@ -59,15 +59,30 @@ export type ProviderStatus = {
 export type ActivityHeatmapDay = {
   date: string;
   count: number;
+  raceCount: number;
   distanceM: number | null;
   durationSeconds: number | null;
 };
 export type ActivityHeatmap = {
-  year: number;
+  year: number | null;
   years: number[];
   today: string;
+  start: string;
+  end: string;
   days: ActivityHeatmapDay[];
 };
+export function activityHeatmapRange(year: number | null, today: string) {
+  if (year !== null) return { start: `${year}-01-01`, end: `${year}-12-31` };
+  const date = new Date(`${today}T00:00:00Z`);
+  const previousYear = date.getUTCFullYear() - 1;
+  const month = date.getUTCMonth();
+  const lastDay = new Date(Date.UTC(previousYear, month + 1, 0)).getUTCDate();
+  // Include today, exclude the same date last year; clamp February 29 first.
+  const start = new Date(
+    Date.UTC(previousYear, month, Math.min(date.getUTCDate(), lastDay) + 1),
+  );
+  return { start: start.toISOString().slice(0, 10), end: today };
+}
 export type Dashboard = {
   date: string;
   timezone: string;
@@ -87,6 +102,8 @@ export type Dashboard = {
   trends: Record<string, unknown>[];
   training: Record<string, unknown> | null;
   latestVo2max: { value: number; date: string } | null;
+  latestReadiness: { value: number; date: string } | null;
+  latestTrainingLoad: { value: number; date: string } | null;
 };
 export type ActivitySummary = {
   /** Original Garmin activityId, stable across connection changes. */
@@ -96,6 +113,8 @@ export type ActivitySummary = {
   /** Compatibility alias of id. */
   external_activity_id: string;
   sport_type: string;
+  /** Garmin event purpose key (e.g. race or training); null means unavailable. */
+  eventType: string | null;
   name: string;
   start_time_utc: string;
   local_date: string;

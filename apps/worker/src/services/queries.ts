@@ -7,6 +7,7 @@ import { ServiceError } from "../lib/errors";
 import { parseFit } from "./fit";
 import { sha256, base64, unbase64 } from "../lib/crypto";
 import { dateInZone, daysBetween } from "./sync";
+import { activityHeatmapRange } from "../../../../packages/shared/src";
 import type {
   ActivityHeatmap,
   ActivityHeatmapDay,
@@ -55,19 +56,21 @@ export async function activityTypes(env: Env, userId: string) {
 export async function activityHeatmap(
   env: Env,
   userId: string,
-  year: number,
+  year: number | null = null,
   today = dateInZone(APP_TIMEZONE),
 ): Promise<ActivityHeatmap> {
-  const end = `${year}-12-31` < today ? `${year}-12-31` : today;
+  const range = activityHeatmapRange(year, today);
+  const queryEnd = range.end < today ? range.end : today;
   const [days, years] = await Promise.all([
     env.DB.prepare(
       `SELECT a.local_date AS date, COUNT(*) AS count,
-        SUM(a.distance_m) AS distanceM, SUM(a.duration_s) AS durationSeconds
+        SUM(a.distance_m) AS distanceM, SUM(a.duration_s) AS durationSeconds,
+        SUM(CASE WHEN lower(a.eventType)='race' THEN 1 ELSE 0 END) AS raceCount
        FROM activities a JOIN provider_connections c ON c.id=a.connection_id
        WHERE c.user_id=? AND a.local_date BETWEEN ? AND ?
        GROUP BY a.local_date ORDER BY a.local_date`,
     )
-      .bind(userId, `${year}-01-01`, end)
+      .bind(userId, range.start, queryEnd)
       .all<ActivityHeatmapDay>(),
     env.DB.prepare(
       `SELECT DISTINCT CAST(substr(a.local_date,1,4) AS INTEGER) AS year
@@ -80,10 +83,11 @@ export async function activityHeatmap(
   return {
     year,
     today,
+    ...range,
     years: [
       ...new Set([
         Number(today.slice(0, 4)),
-        year,
+        ...(year === null ? [] : [year]),
         ...years.results.map((row) => row.year),
       ]),
     ].sort((a, b) => b - a),
@@ -257,8 +261,22 @@ async function latestVo2max(
   connectionId: string,
   date: string,
 ) {
+  return latestTrainingMetric(env, userId, connectionId, date, "vo2max");
+}
+async function latestTrainingMetric(
+  env: Env,
+  userId: string,
+  connectionId: string,
+  date: string,
+  metric: "vo2max" | "readiness" | "training_load",
+) {
   return env.DB.prepare(
-    "SELECT t.vo2max AS value,t.local_date AS date FROM training_metrics t JOIN provider_connections c ON c.id=t.connection_id WHERE c.user_id=? AND t.connection_id=? AND t.local_date<=? AND t.vo2max>0 ORDER BY t.local_date DESC LIMIT 1",
+    `SELECT t.${metric} AS value,t.local_date AS date
+     FROM training_metrics t JOIN provider_connections c ON c.id=t.connection_id
+     WHERE c.user_id=? AND t.connection_id=? AND t.local_date<=?
+       AND typeof(t.${metric}) IN ('integer','real')
+       AND t.${metric}${metric === "vo2max" ? ">0" : ">=0"}
+     ORDER BY t.local_date DESC LIMIT 1`,
   )
     .bind(userId, connectionId, date)
     .first<{ value: number; date: string }>();
@@ -365,6 +383,13 @@ export async function dashboard(env: Env, userId: string, date: string) {
     : Date.now() - Date.parse(lastSuccessfulSync) > 6 * 3600_000
       ? "stale"
       : "fresh";
+  const [vo2max, readiness, trainingLoad] = connection
+    ? await Promise.all([
+        latestVo2max(env, userId, connection.id, date),
+        latestTrainingMetric(env, userId, connection.id, date, "readiness"),
+        latestTrainingMetric(env, userId, connection.id, date, "training_load"),
+      ])
+    : [null, null, null];
   return {
     date,
     timezone: APP_TIMEZONE,
@@ -380,9 +405,9 @@ export async function dashboard(env: Env, userId: string, date: string) {
     activities: activity.items,
     trends: trends.items,
     training,
-    latestVo2max: connection
-      ? await latestVo2max(env, userId, connection.id, date)
-      : null,
+    latestVo2max: vo2max,
+    latestReadiness: readiness,
+    latestTrainingLoad: trainingLoad,
   };
 }
 export function defaultRange(_env: Env, days = 30) {

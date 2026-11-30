@@ -6,11 +6,13 @@ import type { Env } from "../env";
 import { base64, sha256 } from "../lib/crypto";
 import { ServiceError } from "../lib/errors";
 import type { McpPrincipal } from "./mcp";
+import { applicationOrigin } from "../lib/origin";
 
 export async function createPat(
   env: Env,
   userId: string,
   input: { name: string; scopes: string[]; expiresInDays: number },
+  requestUrl: string,
 ) {
   const token =
     "gmp_pat_" +
@@ -40,7 +42,7 @@ export async function createPat(
       await sha256(token),
       item.hint,
       JSON.stringify(item.scopes),
-      new URL(env.APP_URL).origin + "/mcp",
+      applicationOrigin(requestUrl) + "/mcp",
       item.createdAt,
       item.expiresAt,
     )
@@ -52,6 +54,7 @@ export async function createPat(
 export async function verifyPat(
   env: Env,
   token: string,
+  requestUrl: string,
 ): Promise<McpPrincipal> {
   if (!/^gmp_pat_[A-Za-z0-9_-]{43}$/.test(token))
     throw new ServiceError("INVALID_TOKEN", 401);
@@ -70,7 +73,7 @@ export async function verifyPat(
       scopes: string;
       resource: string;
     }>();
-  if (!row || row.resource !== new URL(env.APP_URL).origin + "/mcp")
+  if (!row || row.resource !== applicationOrigin(requestUrl) + "/mcp")
     throw new ServiceError("INVALID_TOKEN", 401);
   let scopes: unknown;
   try {
