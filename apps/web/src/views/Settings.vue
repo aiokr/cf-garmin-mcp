@@ -7,6 +7,17 @@ import { useSession } from "../stores/session";
 import { useConnections } from "../stores/connections";
 import Icon from "../components/Icon.vue";
 import ConnectionActions from "../components/ConnectionActions.vue";
+import type { TrackStatus } from "../../../../packages/shared/src";
+const trackCoverage = ref<TrackStatus | null>(null);
+const trackBusy = computed(() =>
+  ["queued", "running"].includes(trackCoverage.value?.latestRun?.status || ""),
+);
+async function buildTracks() {
+  await action(
+    () => api("/api/v1/tracks/retry", { method: "POST", body: "{}" }),
+    "路线摘要任务已提交",
+  );
+}
 const session = useSession();
 const connections = useConnections();
 const toasts = useToasts();
@@ -109,11 +120,12 @@ const streams: Record<string, string> = {
   health: "健康",
   training: "训练",
   files: "原始文件",
+  tracks: "路线摘要",
   devices: "设备与纪录",
 };
 async function load() {
   try {
-    const [, runData, config] = await Promise.all([
+    const [, runData, config, coverage] = await Promise.all([
       connections.load(),
       api<{ items: typeof runs.value }>("/api/v1/sync/runs"),
       api<{
@@ -122,7 +134,9 @@ async function load() {
         auto_sync: number;
         archive_fit: number;
       }>("/api/v1/settings"),
+      api<TrackStatus>("/api/v1/tracks/status"),
     ]);
+    trackCoverage.value = coverage;
     runs.value = runData.items;
     historyPage.value = Math.min(historyPage.value, historyPages.value);
     if (!settingsLoaded)
@@ -475,45 +489,69 @@ onBeforeUnmount(() => {
               >
             </div>
           </form>
-          <form
-            v-if="showBackfill"
-            id="sync-backfill"
-            class="filter-bar backfill-form"
-            @submit.prevent="sync(true)"
-          >
-            <select v-model="stream" aria-label="补录类型">
-              <option value="all">全部数据</option>
-              <option value="activities">运动记录</option>
-              <option value="health">健康</option>
-              <option
-                value="training"
-                :disabled="connections.provider?.mode === 'personal_api'"
+          <div v-if="showBackfill" id="sync-backfill">
+            <form class="filter-bar backfill-form" @submit.prevent="sync(true)">
+              <select v-model="stream" aria-label="补录类型">
+                <option value="all">全部数据</option>
+                <option value="activities">运动记录</option>
+                <option value="health">健康</option>
+                <option
+                  value="training"
+                  :disabled="connections.provider?.mode === 'personal_api'"
+                >
+                  训练{{
+                    connections.provider?.mode === "personal_api"
+                      ? "（Personal API 不支持）"
+                      : ""
+                  }}
+                </option>
+                <option value="files">原始文件</option></select
+              ><input
+                v-model="start"
+                type="date"
+                aria-label="补录开始日期"
+                required
+              /><span>—</span
+              ><input
+                v-model="end"
+                type="date"
+                aria-label="补录结束日期"
+                required
+              /><Button
+                type="submit"
+                class="button secondary"
+                :disabled="busy || !connections.connected"
+                >补录历史</Button
               >
-                训练{{
-                  connections.provider?.mode === "personal_api"
-                    ? "（Personal API 不支持）"
-                    : ""
+            </form>
+            <div class="track-backfill" aria-labelledby="tracks-heading">
+              <h3 id="tracks-heading" class="settings-subheading">路线摘要</h3>
+              <p>从当前 FIT 文件中生成路线摘要</p>
+              <p v-if="trackCoverage" role="status">
+                可用 {{ trackCoverage.ready }} · 无 GPS
+                {{ trackCoverage.no_gps }} · 等待 {{ trackCoverage.pending }} ·
+                失败 {{ trackCoverage.error }} · 未归档
+                {{ trackCoverage.not_archived }}
+              </p>
+              <p v-if="trackCoverage?.latestRun">
+                最近任务：{{
+                  statuses[trackCoverage.latestRun.status] ||
+                  trackCoverage.latestRun.status
                 }}
-              </option>
-              <option value="files">原始文件</option></select
-            ><input
-              v-model="start"
-              type="date"
-              aria-label="补录开始日期"
-              required
-            /><span>—</span
-            ><input
-              v-model="end"
-              type="date"
-              aria-label="补录结束日期"
-              required
-            /><Button
-              type="submit"
-              class="button secondary"
-              :disabled="busy || !connections.connected"
-              >补录历史</Button
-            >
-          </form>
+                · 本批完成 {{ trackCoverage.latestRun.counts }} 条
+              </p>
+              <Button
+                class="button secondary"
+                :disabled="
+                  busy ||
+                  trackBusy ||
+                  !((trackCoverage?.pending || 0) + (trackCoverage?.error || 0))
+                "
+                @click="buildTracks()"
+                >{{ trackBusy ? "生成中…" : "生成路线摘要" }}</Button
+              >
+            </div>
+          </div>
         </section>
         <section
           id="settings-history"
@@ -821,6 +859,15 @@ onBeforeUnmount(() => {
 }
 .backfill-form select {
   max-width: 200px;
+}
+.track-backfill p {
+  margin: 8px 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.track-backfill .button {
+  margin-top: 4px;
 }
 .table-scroll {
   padding: 0;

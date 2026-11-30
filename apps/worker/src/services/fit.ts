@@ -55,17 +55,22 @@ export type FitDetails = {
   sampleCount: number;
   missing: boolean;
 };
-const deg = (value: unknown, limit: number): number | null => {
+export const fitDegrees = (value: unknown, limit: number): number | null => {
   const n = number(value);
   if (n === null) return null;
-  const d = Math.abs(n) <= limit ? n : (n * 180) / 2147483648;
-  return Math.abs(d) <= limit ? d : null;
+  // fit-file-parser 6.2.10 already converts semicircles to degrees.
+  return Number.isFinite(n) && Math.abs(n) <= limit ? n : null;
 };
 
-export async function parseFit(
+export type FitRecords = {
+  records: Record<string, unknown>[];
+  laps: unknown[];
+  sessions: Record<string, unknown>[];
+  events: Record<string, unknown>[];
+};
+export async function parseFitRecords(
   bytes: Uint8Array<ArrayBuffer>,
-  maxPoints = 2000,
-): Promise<FitDetails> {
+): Promise<FitRecords> {
   if (bytes.length > MAX_BYTES) throw new ServiceError("FIT_TOO_LARGE", 413);
   let parsed;
   try {
@@ -86,6 +91,18 @@ export async function parseFit(
     unknown
   >[];
   if (records.length > 200_000) throw new ServiceError("FIT_RECORD_LIMIT", 413);
+  return {
+    records,
+    laps: (parsed.laps || []) as unknown[],
+    sessions: (parsed.sessions || []) as unknown as Record<string, unknown>[],
+    events: (parsed.events || []) as unknown as Record<string, unknown>[],
+  };
+}
+export function buildFitDetails(
+  parsed: FitRecords,
+  maxPoints = 2000,
+): FitDetails {
+  const records = parsed.records;
   const stride = Math.max(1, Math.ceil(records.length / maxPoints));
   const samples: FitSample[] = [];
   const track: [number, number][] = [];
@@ -103,8 +120,8 @@ export async function parseFit(
         power_w: number(record.power),
         elevation_m: number(record.enhanced_altitude ?? record.altitude),
       });
-    const lat = deg(record.position_lat, 90);
-    const lon = deg(record.position_long, 180);
+    const lat = fitDegrees(record.position_lat, 90);
+    const lon = fitDegrees(record.position_long, 180);
     if (lat !== null && lon !== null) track.push([lon, lat]);
   }
   const laps = ((parsed.laps || []) as unknown[])
@@ -127,4 +144,11 @@ export async function parseFit(
     sampleCount: records.length,
     missing: records.length === 0,
   };
+}
+
+export async function parseFit(
+  bytes: Uint8Array<ArrayBuffer>,
+  maxPoints = 2000,
+): Promise<FitDetails> {
+  return buildFitDetails(await parseFitRecords(bytes), maxPoints);
 }

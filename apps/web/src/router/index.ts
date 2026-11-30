@@ -27,6 +27,11 @@ export const router = createRouter({
       meta: { title: "训练状态", eyebrow: "FIND YOUR RHYTHM" },
     },
     {
+      path: "/activities/routes",
+      component: () => import("../views/Routes.vue"),
+      meta: { title: "路线总览", eyebrow: "YOUR ROUTES" },
+    },
+    {
       path: "/activities/:id",
       component: () => import("../views/ActivityDetail.vue"),
       meta: { title: "活动详情" },

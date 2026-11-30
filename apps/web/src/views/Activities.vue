@@ -47,6 +47,9 @@ onMounted(() => load());
       <span class="eyebrow">EVERY MOVE COUNTS</span>
       <h1>运动记录<span class="warm-dot">。</span></h1>
     </div>
+    <RouterLink class="button secondary" to="/activities/routes"
+      >路线总览</RouterLink
+    >
     <Button
       class="icon-button"
       aria-label="刷新记录"

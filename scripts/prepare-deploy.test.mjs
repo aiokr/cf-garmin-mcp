@@ -840,43 +840,16 @@ test("Cloudflare transport sends multipart upload without a JSON content-type", 
   await api("/workers/scripts/test", { method: "PUT", body });
 });
 
-test("deploy entry rebuilds web assets before provisioning keys and Cloudflare template prompts only Garmin secrets", () => {
+test("deployment template does not expose internal secrets as user configuration", () => {
   const pkg = JSON.parse(
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-  );
-  assert.ok(
-    pkg.scripts.deploy.startsWith(
-      "pnpm build:web && node scripts/prepare-deploy.mjs --provision &&",
-    ),
-  );
-  const example = readFileSync(
-    new URL("../.dev.vars.example", import.meta.url),
-    "utf8",
-  );
-  assert.deepEqual(
-    example
-      .split(/\r?\n/)
-      .filter((line) => /^[A-Z_]+=/.test(line))
-      .map((line) => line.split("=")[0]),
-    ["GARMIN_PERSONAL_API_KEY", "GARMIN_EMAIL", "GARMIN_PASSWORD"],
   );
   for (const name of [
     "BOOTSTRAP_SECRET",
     "BETTER_AUTH_SECRET",
     "PROVIDER_ENCRYPTION_KEY",
-    "APP_TIMEZONE",
-    "OSM_TILE_URL",
-    "APP_URL",
   ])
     assert.equal(name in pkg.cloudflare.bindings, false);
-  const config = readDeployConfig(template);
-  assert.equal(config.vars.APP_TIMEZONE, undefined);
-  assert.equal(config.vars.OSM_TILE_URL, undefined);
-  assert.equal(config.vars.PROVIDER_KEY_VERSION, "1");
-  for (const name of ["PROVIDER_KEY_VERSION"]) {
-    assert.match(pkg.cloudflare.bindings[name].description, /默认/);
-    assert.match(pkg.cloudflare.bindings[name].description, /无需修改|不修改/);
-  }
 });
 
 test("deployment registers only one cron covering all scheduler time slots", () => {

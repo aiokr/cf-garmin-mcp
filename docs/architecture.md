@@ -49,3 +49,15 @@ UTC 保存发生时间，保留 Garmin local date；日健康使用 Garmin calen
 ## Web
 
 Vue Router 按页面加载，地图再按交互加载。Base UI Vue 提供控件基础，全部图标来自 Lucide（含 favicon）；ECharts 使用品牌语义色，MapLibre 加载可配置 OSM raster tiles。轨迹本地渲染，不上传 GPS 给瓦片服务；显示 OpenStreetMap 版权。主题和样式 token 集中定义，系统字体，无外部字体/分析请求。产品界面只保留必要表单、状态与错误文案。
+
+## 路线摘要派生层
+
+`activity_tracks` 是可重建的私有 D1 数据：一条活动对应一份分段 Polyline5，使用现有 `activities.id`，外键级联删除。原始 FIT 仍保存在私有 R2，摘要以 `activity_files.sha256` 和 `generator_version` 标识来源，不使用活动元数据的 `source_hash` 代替文件哈希。
+
+归档先严格解析一次 FIT，图表抽样和路线生成使用不同的处理逻辑。路线遍历全部有效 WGS84 GPS 记录，按无效位置、session、暂停、时间倒退、超过 120 秒间隔和异常跳点断段，再以米制球面距离进行 Douglas–Peucker 简化。每段首尾保留，默认容差 5 米，超过体积限制时逐步提高到 50 米；算法版本为 1。限制为 4096 点、256 段、64 KiB JSON、200 万次距离评估；超过预算明确失败，原始 FIT 不受影响。Polyline5 量化和简化都用于地图展示，不代表测量精度。
+
+新归档在 R2 PUT/HEAD 验证后提交文件索引与摘要；摘要提交失败时仍尝试保存有效文件索引。保存时核对 Owner、活动源快照及当前 FIT 哈希，读取时只接受当前 ready FIT 的相同哈希和算法版本。未知的旧孤儿对象不会任意重新挂载到当前活动；新对象携带活动源快照，已知遗失对象可按原索引修复。
+
+`SyncWorkflow` 的 `tracks` 分支只访问 D1/R2，不读取 Garmin 凭据、不写 Garmin 同步游标，也不要求历史连接仍 connected。每批最多 20 条，通过现有每半小时调度续跑；自动执行尊重 `auto_sync`。失败按同哈希/版本最多自动尝试 3 次，延后 5/30 分钟；永久错误停止自动重试。作业支持停止本批与手动重试，已完成摘要保留。
+
+Web 的单活动地图和路线总览优先读 D1。进入单活动详情页后自动加载轨迹，若没有可用摘要，自动从 R2 FIT 解析并显示路线，同时尝试生成、保存摘要；持久化失败不阻止此次地图显示。位置数据不加入普通运动列表；MCP 原有 `get_activity_track` 仍按原始 FIT 和既有双 scope 工作，保持 LineString/2000 点契约。路线总览是路线叠加图，不是地理密度热力图。

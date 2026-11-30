@@ -66,6 +66,7 @@ export type Activity = NonNullable<ReturnType<typeof mapActivity>> & {
   id: string;
   connection_id: string;
   synced_at: string;
+  source_hash: string;
   source: string;
 };
 

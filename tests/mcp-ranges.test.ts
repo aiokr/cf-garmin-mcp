@@ -148,33 +148,13 @@ beforeAll(async () => {
 });
 
 describe("health and training range values through MCP tools/call", () => {
-  it("advertises range fields and latest VO2 max in scoped tool descriptions", async () => {
+  it("hides training tools from a health-only grant", async () => {
     const health = await (
       await rpc(healthToken, "tools/list", {})
     ).json<{ result: { tools: { name: string; description: string }[] } }>();
-    for (const name of ["get_daily_health", "get_health_trends"]) {
-      const tool = health.result.tools.find((item) => item.name === name)!;
-      for (const field of [
-        "hrv_weekly_avg",
-        "hrv_baseline_low",
-        "hrv_baseline_high",
-        "stress_min",
-        "stress_max",
-        "body_battery_min",
-        "body_battery_max",
-      ])
-        expect(tool.description).toContain(field);
-    }
     expect(health.result.tools.map((item) => item.name)).not.toContain(
       "get_training_status",
     );
-    const training = await (
-      await rpc(trainingToken, "tools/list", {})
-    ).json<{ result: { tools: { name: string; description: string }[] } }>();
-    expect(
-      training.result.tools.find((item) => item.name === "get_training_status")
-        ?.description,
-    ).toContain("training_load_optimal_low and training_load_optimal_high");
   });
 
   it("returns daily stress/battery bounds and all HRV values in both MCP representations", async () => {

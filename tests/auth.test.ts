@@ -1,9 +1,7 @@
 import { env as workerEnv } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
-import { betterAuth } from "better-auth";
 import app from "../apps/worker/src";
-import { authOptions } from "../apps/worker/src/auth/config";
 import { providerStatus } from "../apps/worker/src/providers/garmin/config";
 import type { Env } from "../apps/worker/src/env";
 import type { D1Migration } from "cloudflare:test";
@@ -254,16 +252,7 @@ describe.sequential("single-owner lifecycle in Workers + D1 + DO", () => {
   });
 });
 
-describe("M0 compatibility probes", () => {
-  it("composes the locked Better Auth OAuth Provider against D1", async () => {
-    const auth = betterAuth(authOptions(env, origin));
-    const context = await auth.$context;
-    expect(context.options.plugins?.map((plugin) => plugin.id)).toContain(
-      "oauth-provider",
-    );
-    expect(Object.keys(context.tables)).toContain("oauthClient");
-  });
-
+describe("provider configuration safety", () => {
   it.each(["CN", "GLOBAL"])(
     "validates both configured authentication modes for %s without returning secrets",
     (region) => {

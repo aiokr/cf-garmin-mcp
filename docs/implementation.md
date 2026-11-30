@@ -40,3 +40,23 @@
 - [ ] 完成平台条款/权限核对和正式版本发布。
 
 当前没有部署到 Cloudflare、没有发布 V1.0 正式版，不能将代码完成、Git 推送或 dry-run 当作上述验收通过。
+
+## 路线摘要接口
+
+迁移 `20261130-002.sql` 新增 `activity_tracks` 与回填唯一锁，不修改历史迁移。核心模块为 `services/track-geometry.ts`（纯几何生成）、`services/tracks.ts`（D1 查询/提交、状态和回填）及 `packages/shared/src/track.ts`（类型、Polyline codec、跨日期线显示）。
+
+以下 REST 接口沿用 Owner 会话、Origin/CSRF 校验和 `{ data, requestId }` 格式：
+
+| 接口                                                | 行为                                                                                                     |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/activities/:id/track/load`            | 页面进入后自动加载：优先返回摘要，否则读取 FIT 并在一次解析中生成、保存摘要，直接返回可绘制路线          |
+| `GET /api/v1/activities/:id/track-summary`          | 单活动摘要；状态为 ready/no_gps/pending/error/not_archived；越权或不存在返回 404                         |
+| `GET /api/v1/activities/track-summaries`            | ready 摘要分页；start/end 为 local_date 闭区间，sportType 精确匹配，limit 默认 50、最大 100，支持 cursor |
+| `GET /api/v1/tracks/status`                         | 日期范围覆盖统计、可重试/终止错误数及最近任务                                                            |
+| `POST /api/v1/sync`，`stream=tracks, mode=backfill` | 触发一批本地回填；可选 start/end，不受 Garmin 历史天数限制                                               |
+| `POST /api/v1/tracks/retry`                         | 以可选 start/end 重置失败摘要并启动回填，返回 reset/runId                                                |
+| `POST /api/v1/sync/runs/:id/cancel`                 | 停止活跃 tracks 作业，已提交结果保留                                                                     |
+
+摘要 GET 不读取 R2、不隐式启动任务，位置响应为 `private, no-store`。批量结果只含活动 ID、开始时间、本地日期、类型、距离及摘要，不含运动名称、文件地址或凭据。每页按开始时间/ID 降序，cursor 绑定 Owner、筛选条件和算法版本，序列化 data 上限 1 MiB，提前分页不会跳过未返回条目。
+
+详情页进入后立即自动选择可用路线：有摘要直接显示；没有摘要则读取 FIT 并同步生成摘要。摘要生成或保存失败时仍显示可用的 FIT 路线；地图与详情曲线并行加载，无需点击“显示轨迹”；轨迹标题右侧显示 OSM 版权与 6px 来源圆点：DB 为 #71afdd，Fit 为 #3fa97a，悬浮提示来源。首次读取 FIT 并生成摘要仍标为 Fit，后续直接读取摘要标为 DB；页面只显示一个加载或空状态，不显示摘要维护提示或额外的原始轨迹按钮。总览没有 R2 fallback。地图使用 MultiLineString 保留断段，并在同一世界副本展开跨日期线经度。总览默认最近 30 天，最多同时展示 500 条/100000 点；达到限制提示缩小筛选范围。原有详情曲线、分圈、原始下载和 REST/MCP 路线接口保持兼容。

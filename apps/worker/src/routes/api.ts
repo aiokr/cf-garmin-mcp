@@ -29,6 +29,15 @@ import {
 } from "../services/queries";
 import { dateInZone, startSync } from "../services/sync";
 
+import {
+  trackSummary,
+  loadActivityTrack,
+  trackPage,
+  trackStatus,
+  startTracks,
+  retryTracks,
+} from "../services/tracks";
+
 type AppEnv = {
   Bindings: Env;
   Variables: { requestId: string; owner: Owner; sessionId: string };
@@ -93,6 +102,73 @@ apiRoutes.get("/activities/heatmap", async (c) => {
     requestId: c.get("requestId"),
   });
 });
+const trackRangeSchema = z
+  .object({ start: dateSchema.optional(), end: dateSchema.optional() })
+  .refine((v) => !v.start || !v.end || v.start <= v.end);
+apiRoutes.get("/activities/track-summaries", async (c) => {
+  const query = parsed(
+    trackRangeSchema.safeExtend({
+      sportType: z.string().max(60).optional(),
+      limit: z.coerce.number().int().min(1).max(100).optional(),
+      cursor: z.string().max(2048).optional(),
+    }),
+    c.req.query(),
+  );
+  c.header("Cache-Control", "private, no-store");
+  return c.json({
+    data: await trackPage(c.env, c.get("owner").id, query),
+    requestId: c.get("requestId"),
+  });
+});
+apiRoutes.post("/activities/:id/track/load", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  return c.json({
+    data: await loadActivityTrack(c.env, c.get("owner").id, c.req.param("id")),
+    requestId: c.get("requestId"),
+  });
+});
+apiRoutes.get("/activities/:id/track-summary", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  return c.json({
+    data: await trackSummary(c.env, c.get("owner").id, c.req.param("id")),
+    requestId: c.get("requestId"),
+  });
+});
+apiRoutes.get("/tracks/status", async (c) => {
+  const range = parsed(trackRangeSchema, c.req.query());
+  c.header("Cache-Control", "private, no-store");
+  return c.json({
+    data: await trackStatus(c.env, c.get("owner").id, range),
+    requestId: c.get("requestId"),
+  });
+});
+apiRoutes.post("/tracks/retry", async (c) => {
+  const range = parsed(trackRangeSchema.strict(), await body(c.req));
+  return c.json(
+    {
+      data: await retryTracks(c.env, c.get("owner").id, range),
+      requestId: c.get("requestId"),
+    },
+    202,
+  );
+});
+apiRoutes.post("/sync/runs/:id/cancel", async (c) => {
+  const id = parsed(uuid, c.req.param("id"));
+  const result = await c.env.DB.prepare(
+    "UPDATE sync_runs SET status='cancelled',finished_at=?,updated_at=? WHERE id=? AND stream='tracks' AND status IN ('queued','running') AND connection_id IN (SELECT id FROM provider_connections WHERE user_id=?)",
+  )
+    .bind(
+      new Date().toISOString(),
+      new Date().toISOString(),
+      id,
+      c.get("owner").id,
+    )
+    .run();
+  return c.json({
+    data: { cancelled: Boolean(result.meta.changes) },
+    requestId: c.get("requestId"),
+  });
+});
 apiRoutes.get("/activities/:id", async (c) => {
   const activity = await getActivity(
     c.env,
@@ -123,6 +199,7 @@ apiRoutes.get("/activities/:id/details", async (c) => {
   return c.json({ data: details, requestId: c.get("requestId") });
 });
 apiRoutes.get("/activities/:id/track", async (c) => {
+  c.header("Cache-Control", "private, no-store");
   const details = await activityDetails(
     c.env,
     c.get("owner").id,
@@ -301,7 +378,15 @@ apiRoutes.post("/sync", async (c) => {
       .object({
         connectionId: uuid.optional(),
         stream: z
-          .enum(["all", "activities", "health", "training", "files", "devices"])
+          .enum([
+            "all",
+            "activities",
+            "health",
+            "training",
+            "files",
+            "devices",
+            "tracks",
+          ])
           .default("all"),
         mode: z.enum(["incremental", "backfill"]).default("incremental"),
         start: dateSchema.optional(),
@@ -310,6 +395,17 @@ apiRoutes.post("/sync", async (c) => {
       .strict(),
     await body(c.req),
   );
+  if (value.stream === "tracks") {
+    const range = parsed(trackRangeSchema, {
+      start: value.start,
+      end: value.end,
+    });
+    const run = await startTracks(c.env, c.get("owner").id, range);
+    return c.json(
+      { data: { runs: [run] }, requestId: c.get("requestId") },
+      202,
+    );
+  }
   const connection = await ownerConnection(
     c.env,
     c.get("owner").id,

@@ -1182,15 +1182,7 @@ select {
 .map-panel {
   position: relative;
 }
-.map-attribution {
-  padding: 7px 13px;
-  font-size: 10px;
-  text-align: right;
-  color: var(--text-2);
-}
-.map-attribution a {
-  text-decoration: underline;
-}
+
 .map-error {
   position: absolute;
   top: 8px;

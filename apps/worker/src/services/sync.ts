@@ -13,7 +13,13 @@ import {
 } from "../providers/garmin/mapper";
 import { sha256 } from "../lib/crypto";
 import { ServiceError, safeCode } from "../lib/errors";
-import { extractFit, parseFit } from "./fit";
+import { extractFit, parseFitRecords } from "./fit";
+import {
+  generateTrack,
+  trackError,
+  type TrackGeometry,
+} from "./track-geometry";
+import { trackStatement } from "./tracks";
 import type { ProviderOperation } from "../providers/garmin/client";
 
 export const dateInZone = (zone: string) =>
@@ -80,9 +86,11 @@ export async function startSync(
       .run();
   } catch (error) {
     const active = await env.DB.prepare(
-      "SELECT id FROM sync_runs WHERE connection_id=? AND stream=? AND status IN ('queued','running')",
+      stream === "tracks"
+        ? "SELECT id FROM sync_runs WHERE stream=? AND status IN ('queued','running')"
+        : "SELECT id FROM sync_runs WHERE connection_id=? AND stream=? AND status IN ('queued','running')",
     )
-      .bind(connection.id, stream)
+      .bind(...(stream === "tracks" ? [stream] : [connection.id, stream]))
       .first<{ id: string }>();
     if (active) return { id: active.id, existing: true };
     throw error;
@@ -178,10 +186,10 @@ export async function archiveActivity(
   activityId: string,
 ): Promise<void> {
   const activity = await env.DB.prepare(
-    "SELECT a.id FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE a.id=? AND c.user_id=?",
+    "SELECT a.id,a.source_hash FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE a.id=? AND c.user_id=?",
   )
     .bind(activityId, row.user_id)
-    .first<{ id: string }>();
+    .first<{ id: string; source_hash: string }>();
   if (!activity) throw new ServiceError("NOT_FOUND", 404);
   try {
     const bytes = extractFit(
@@ -192,12 +200,18 @@ export async function archiveActivity(
     );
     // Validate before advertising a file as ready. Hash is part of the immutable key,
     // so an edited activity never silently changes the old object's identity.
-    await parseFit(bytes, 10);
+    const parsed = await parseFitRecords(bytes);
+    let track: TrackGeometry;
+    try {
+      track = generateTrack(parsed);
+    } catch (error) {
+      track = trackError(safeCode(error));
+    }
     const hash = await sha256(bytes);
     const key = `health/${row.user_id}/activities/${activity.id}/${hash}.fit`;
     await env.FIT_BUCKET.put(key, bytes, {
       httpMetadata: { contentType: "application/octet-stream" },
-      customMetadata: { sha256: hash },
+      customMetadata: { sha256: hash, sourceHash: activity.source_hash },
     });
     const stored = await env.FIT_BUCKET.head(key);
     if (
@@ -206,16 +220,44 @@ export async function archiveActivity(
       stored.customMetadata?.sha256 !== hash
     )
       throw new ServiceError("R2_VERIFICATION_FAILED", 502);
-    await env.DB.prepare(
-      "UPDATE activity_files SET status='ready',r2_key=?,sha256=?,size_bytes=?,error_code=NULL WHERE activity_id=? AND format='fit'",
-    )
-      .bind(key, hash, bytes.length, activityId)
-      .run();
+    const ready = () =>
+      env.DB.prepare(
+        "UPDATE activity_files SET status='ready',r2_key=?,sha256=?,size_bytes=?,error_code=NULL WHERE activity_id=? AND format='fit' AND EXISTS(SELECT 1 FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE a.id=activity_files.activity_id AND c.user_id=? AND a.source_hash=?)",
+      ).bind(
+        key,
+        hash,
+        bytes.length,
+        activityId,
+        row.user_id,
+        activity.source_hash,
+      );
+    try {
+      const results = await env.DB.batch([
+        ready(),
+        trackStatement(
+          env,
+          row.user_id,
+          activityId,
+          hash,
+          track,
+          crypto.randomUUID(),
+          { sourceHash: activity.source_hash },
+        ),
+      ]);
+      if (!results[0]!.meta.changes)
+        throw new ServiceError("ACTIVITY_CHANGED", 409);
+    } catch (error) {
+      // A derived summary must never make an otherwise valid archive unavailable.
+      const saved = await ready().run();
+      if (!saved.meta.changes) throw new ServiceError("ACTIVITY_CHANGED", 409);
+      if (error instanceof ServiceError && error.code === "ACTIVITY_CHANGED")
+        throw error;
+    }
   } catch (error) {
     await env.DB.prepare(
-      "UPDATE activity_files SET status='error',error_code=? WHERE activity_id=?",
+      "UPDATE activity_files SET status='error',error_code=? WHERE activity_id=? AND EXISTS(SELECT 1 FROM activities a WHERE a.id=activity_files.activity_id AND a.source_hash=?)",
     )
-      .bind(safeCode(error), activityId)
+      .bind(safeCode(error), activityId, activity.source_hash)
       .run();
     throw error;
   }

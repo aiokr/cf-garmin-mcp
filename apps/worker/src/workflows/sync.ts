@@ -18,6 +18,13 @@ import {
 } from "../services/sync";
 import { ServiceError, safeCode } from "../lib/errors";
 
+import {
+  trackCandidates,
+  rebuildTrack,
+  trackStatus,
+  TRACK_GENERATOR_VERSION,
+} from "../services/tracks";
+
 type Run = {
   id: string;
   connection_id: string;
@@ -51,6 +58,7 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
           .run()
           .then(() => true),
       );
+      if (run.stream === "tracks") return await this.tracks(step, run);
       const row = await step.do("resolve-connection", async () => {
         const connection = await this.env.DB.prepare(
           "SELECT * FROM provider_connections WHERE id=? AND status=?",
@@ -254,7 +262,7 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
       await step.do("mark-failed", async () => {
         const now = new Date().toISOString();
         await this.env.DB.prepare(
-          "UPDATE sync_runs SET status=?,counts=?,error_code=?,finished_at=?,updated_at=? WHERE id=?",
+          "UPDATE sync_runs SET status=?,counts=CASE WHEN stream='tracks' THEN counts ELSE ? END,error_code=?,finished_at=?,updated_at=? WHERE id=? AND status IN ('queued','running')",
         )
           .bind(
             error instanceof ServiceError && error.code === "SYNC_CANCELLED"
@@ -272,6 +280,70 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
       await step.do("prune-failed-history", () => pruneSyncHistory(this.env));
       return { status: "failed", code: safeCode(error), count };
     }
+  }
+
+  private async tracks(step: WorkflowStep, run: Run) {
+    const userId = await step.do("track-owner", async () => {
+      const row = await this.env.DB.prepare(
+        "SELECT c.user_id FROM provider_connections c JOIN user u ON u.id=c.user_id WHERE c.id=?",
+      )
+        .bind(run.connection_id)
+        .first<{ user_id: string }>();
+      if (!row) throw new ServiceError("CONNECTION_NOT_FOUND", 404);
+      return row.user_id;
+    });
+    const range = { start: run.start_date, end: run.end_date };
+    const candidates = await step.do("track-candidates", () =>
+      trackCandidates(this.env, userId, range),
+    );
+    let count = 0;
+    for (const item of candidates) {
+      const result = await step.do(
+        `track-${item.id}-${item.sha256.slice(0, 16)}-v${TRACK_GENERATOR_VERSION}`,
+        async () => {
+          const current = await this.env.DB.prepare(
+            "SELECT status FROM sync_runs WHERE id=?",
+          )
+            .bind(run.id)
+            .first<{ status: string }>();
+          if (current?.status !== "running")
+            throw new ServiceError("SYNC_CANCELLED", 409);
+          const result = await rebuildTrack(this.env, userId, item, run.id);
+          await this.env.DB.prepare(
+            "UPDATE sync_runs SET updated_at=?,counts=? WHERE id=? AND status='running'",
+          )
+            .bind(
+              new Date().toISOString(),
+              count + Number(["ready", "no_gps"].includes(result.status)),
+              run.id,
+            )
+            .run();
+          return result;
+        },
+      );
+      if (["ready", "no_gps"].includes(result.status)) count++;
+    }
+    const status = await step.do("track-finish", async () => {
+      const coverage = await trackStatus(this.env, userId, range);
+      const status =
+        coverage.pending || coverage.error ? "partial" : "succeeded";
+      const now = new Date().toISOString();
+      const saved = await this.env.DB.prepare(
+        "UPDATE sync_runs SET status=?,counts=?,finished_at=?,updated_at=?,error_code=? WHERE id=? AND status='running'",
+      )
+        .bind(
+          status,
+          count,
+          now,
+          now,
+          status === "partial" ? "PARTIAL_DATA" : null,
+          run.id,
+        )
+        .run();
+      return saved.meta.changes ? status : "cancelled";
+    });
+    await step.do("prune-track-history", () => pruneSyncHistory(this.env));
+    return { status, count };
   }
 
   private async perform<T>(

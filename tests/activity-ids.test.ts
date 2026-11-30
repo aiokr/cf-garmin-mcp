@@ -362,8 +362,11 @@ describe.sequential(
 
     it("repairs legacy and new R2 paths after reconnecting", async () => {
       const key = `health/${userId}/activities/789/${fileHash}.fit`;
+      const source = await env.DB.prepare(
+        "SELECT source_hash FROM activities WHERE id='789'",
+      ).first<{ source_hash: string }>();
       await env.FIT_BUCKET.put(key, syntheticFit(), {
-        customMetadata: { sha256: fileHash },
+        customMetadata: { sha256: fileHash, sourceHash: source!.source_hash },
       });
       await env.DB.prepare(
         "UPDATE activity_files SET status='pending',r2_key=NULL WHERE activity_id IN ('123','789')",

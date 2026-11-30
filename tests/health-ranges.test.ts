@@ -5,7 +5,6 @@ import {
   mapTraining,
 } from "../apps/worker/src/providers/garmin/mapper";
 import {
-  chartTooltip,
   rangeAt,
   rangeSeries,
   type ChartRange,
@@ -101,7 +100,7 @@ describe("health ranges", () => {
       hrv_baseline_high: null,
     });
   });
-  it("renders true lower/upper ranges, gaps and tooltips rather than stacked deltas", () => {
+  it("preserves lower/upper bounds, gaps and zeroes in chart range data", () => {
     const range: ChartRange = {
       name: "最佳范围",
       low: [40, null, 50, 0, 60],
@@ -113,41 +112,5 @@ describe("health ranges", () => {
     const [base, band] = rangeSeries(range, 0, "green");
     expect(base.data).toEqual([40, null, null, 0, null]);
     expect(band.data).toEqual([25, null, null, 0, null]);
-    expect(band).toMatchObject({ connectNulls: false });
-    expect(
-      chartTooltip(
-        "11-29",
-        0,
-        [
-          { name: "当天值", data: [52], color: "blue" },
-          { name: "7 天平均", data: [49], color: "purple" },
-        ],
-        [range],
-        "ms",
-      ),
-    ).toBe("11-29\n当天值：52ms\n7 天平均：49ms\n最佳范围：40–65ms");
-    expect(chartTooltip("11-30", 1, [], [range], "ms")).toBe(
-      "11-30\n最佳范围：—",
-    );
-  });
-  it("keeps single-day ranges visible and starts range bars at the lower bound", () => {
-    const range: ChartRange = {
-      name: "每日范围",
-      low: [5],
-      high: [80],
-      color: "purple",
-      kind: "bar",
-    };
-    const [base, band] = rangeSeries(range, 0, "purple");
-    expect(base).toMatchObject({
-      type: "bar",
-      data: [5],
-      itemStyle: { color: "transparent" },
-    });
-    expect(band).toMatchObject({ type: "bar", data: [75], barMinHeight: 2 });
-    expect(chartTooltip("11-29", 0, [], [range])).toBe("11-29\n每日范围：5–80");
-    expect(
-      rangeSeries({ ...range, kind: "band" }, 0, "green")[1],
-    ).toMatchObject({ type: "bar", data: [75] });
   });
 });

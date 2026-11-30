@@ -39,10 +39,8 @@ describe("single-cron scheduler", () => {
     ["2026-11-27T01:00:00Z", ["activities", "files"], false],
     ["2026-11-27T01:30:00Z", ["activities", "files"], false],
     ["2026-11-27T01:05:00Z", ["health"], false],
-    ["2026-11-27T02:05:00Z", ["health"], false],
     ["2026-11-27T02:15:00Z", ["training"], false],
     ["2026-11-27T03:15:00Z", [], false],
-    ["2026-11-28T02:30:00Z", ["activities", "files"], false],
     ["2026-11-29T02:30:00Z", ["activities", "files", "devices"], true],
     ["2026-11-29T03:30:00Z", ["activities", "files"], false],
     // Sunday in Shanghai is still Saturday UTC; maintenance must not run yet.

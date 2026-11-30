@@ -3,6 +3,7 @@ import type { Env } from "../env";
 import type { Connection } from "../durable-objects/garmin-auth";
 import { dateInZone, startSync } from "./sync";
 import { repairArchives } from "./storage";
+import { startTracks, trackCandidates } from "./tracks";
 import { pruneSyncHistory } from "./sync-history";
 
 export async function reconcileRuns(env: Env) {
@@ -45,6 +46,20 @@ export async function runScheduled(env: Env, scheduledTime: number) {
   await reconcileRuns(env);
   await pruneSyncHistory(env);
   if (weeklyMaintenance) await repairArchives(env);
+  if (minute === 0 || minute === 30) {
+    const owners = await env.DB.prepare(
+      "SELECT u.id AS user_id FROM user u LEFT JOIN owner_settings s ON s.user_id=u.id WHERE COALESCE(s.auto_sync,1)=1",
+    ).all<{ user_id: string }>();
+    for (const owner of owners.results) {
+      if ((await trackCandidates(env, owner.user_id)).length) {
+        try {
+          await startTracks(env, owner.user_id);
+        } catch {
+          console.error(JSON.stringify({ event: "scheduled_tracks_failed" }));
+        }
+      }
+    }
+  }
   const rows = await env.DB.prepare(
     "SELECT c.* FROM provider_connections c LEFT JOIN owner_settings s ON s.user_id=c.user_id WHERE c.status='connected' AND COALESCE(s.auto_sync,1)=1",
   ).all<Connection>();

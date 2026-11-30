@@ -1,13 +1,24 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { Button } from "base-ui-vue";
+import {
+  Button,
+  TooltipPopup,
+  TooltipPortal,
+  TooltipPositioner,
+  TooltipRoot,
+  TooltipTrigger,
+} from "base-ui-vue";
 import type {
   ActivityHeatmap,
   ActivityHeatmapDay,
 } from "../../../../packages/shared/src";
 import { api } from "../api";
-import { activityCalendar, activityLevel } from "../lib/activity-heatmap";
-import { duration, numeric } from "../lib/format";
+import {
+  activityCalendar,
+  activityDayDescription,
+  activityLevel,
+} from "../lib/activity-heatmap";
+import { numeric } from "../lib/format";
 
 const props = defineProps<{ today: string; refreshKey: number }>();
 const year = ref<number | null>(null);
@@ -40,9 +51,7 @@ const defaultFocus = computed(() => {
 });
 function description(day: ActivityHeatmapDay) {
   if (day.date > today.value) return `${day.date} · 尚未到来`;
-  if (!day.count) return `${day.date} · 无已同步运动记录`;
-  const races = day.raceCount > 0 ? ` · ${day.raceCount} 场比赛` : "";
-  return `${day.date} · ${day.count} 次运动${races} · ${duration(day.durationSeconds)} · ${numeric(day.distanceM === null ? null : day.distanceM / 1000, 2)} km`;
+  return activityDayDescription(day);
 }
 async function load() {
   const id = ++requestId;
@@ -117,10 +126,8 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
       </div>
     </div>
     <p v-if="loading" class="heatmap-message" role="status">读取运动记录…</p>
-    <div v-else-if="error" class="heatmap-message" role="alert">
-      <p>{{ error }}</p>
-      <Button class="button secondary" @click="load">重试</Button>
-    </div>
+    <p v-else-if="error" class="heatmap-message" role="alert">{{ error }}</p>
+    <p v-else-if="!totalCount" class="heatmap-message chart-empty">暂无数据</p>
     <template v-else>
       <div class="heatmap-summary">
         <strong>{{ numeric(totalCount) }}<small> 次运动</small></strong>
@@ -133,42 +140,55 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
           }}</span
         >
       </div>
-      <div
-        ref="plot"
-        class="heatmap-plot"
-        role="region"
-        :aria-label="year === null ? '近一年运动日历' : `${year} 年运动日历`"
-      >
+      <TooltipRoot v-slot="{ payload }">
         <div
-          class="heatmap-calendar"
-          :style="{ '--weeks': calendar.weekCount }"
+          ref="plot"
+          class="heatmap-plot"
+          role="region"
+          :aria-label="year === null ? '近一年运动日历' : `${year} 年运动日历`"
         >
-          <div class="heatmap-days">
-            <template v-for="(day, index) in calendar.cells" :key="index">
-              <button
-                v-if="day"
-                type="button"
-                class="heatmap-cell"
-                :data-date="day.date"
-                :data-level="activityLevel(day)"
-                :data-race="day.raceCount > 0"
-                :data-future="day.date > today"
-                :disabled="day.date > today"
-                :aria-label="description(day)"
-                :title="description(day)"
-                :tabindex="day.date === (focusDate || defaultFocus) ? 0 : -1"
-                @focus="focusDate = day.date"
-                @keydown="moveFocus($event, index)"
-              />
-              <span
-                v-else
-                class="heatmap-cell heatmap-padding"
-                aria-hidden="true"
-              />
-            </template>
+          <div
+            class="heatmap-calendar"
+            :style="{ '--weeks': calendar.weekCount }"
+          >
+            <div class="heatmap-days">
+              <template v-for="(day, index) in calendar.cells" :key="index">
+                <TooltipTrigger
+                  v-if="day"
+                  type="button"
+                  class="heatmap-cell"
+                  :data-date="day.date"
+                  :data-level="activityLevel(day)"
+                  :data-race="day.raceCount > 0"
+                  :data-future="day.date > today"
+                  :disabled="!day.count || day.date > today"
+                  :aria-label="description(day)"
+                  :payload="description(day)"
+                  :delay="100"
+                  :tabindex="day.date === (focusDate || defaultFocus) ? 0 : -1"
+                  @focus="focusDate = day.date"
+                  @keydown="moveFocus($event, index)"
+                />
+                <span
+                  v-else
+                  class="heatmap-cell heatmap-padding"
+                  aria-hidden="true"
+                />
+              </template>
+            </div>
           </div>
         </div>
-      </div>
+        <TooltipPortal>
+          <TooltipPositioner
+            class="heatmap-tooltip-positioner"
+            position-method="fixed"
+            :side-offset="8"
+            :collision-padding="12"
+          >
+            <TooltipPopup class="heatmap-tooltip">{{ payload }}</TooltipPopup>
+          </TooltipPositioner>
+        </TooltipPortal>
+      </TooltipRoot>
       <div class="heatmap-race-legend"><i aria-hidden="true" />比赛</div>
     </template>
   </section>
@@ -178,7 +198,7 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  height: 244px;
+  min-height: 244px;
   overflow: hidden;
 }
 .activity-heatmap h2 {
@@ -226,10 +246,8 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
   align-items: baseline;
   flex-wrap: wrap;
   gap: 8px 16px;
-  flex: 1;
-  align-content: center;
-  min-height: 52px;
-  margin: 12px 23px;
+  flex-shrink: 0;
+  margin: 16px 24px 12px;
 }
 .heatmap-summary strong {
   font-size: 24px;
@@ -244,9 +262,9 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
 }
 .heatmap-plot {
   flex-shrink: 0;
-  height: 103px;
-  margin: 0 23px;
-  padding: 4px 3px;
+  height: 99px;
+  margin: 0 24px;
+  padding: 4px 0 0;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -256,7 +274,7 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
   align-items: center;
   flex-shrink: 0;
   gap: 5px;
-  margin: 0 26px 8px;
+  margin: 16px 24px 8px;
   color: var(--text-2);
   font-size: 10px;
   line-height: 12px;
@@ -308,6 +326,24 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
 }
 .heatmap-padding {
   visibility: hidden;
+}
+.heatmap-tooltip-positioner {
+  z-index: 60;
+}
+.heatmap-tooltip-positioner[data-anchor-hidden] {
+  visibility: hidden;
+}
+.heatmap-tooltip {
+  max-width: calc(100vw - 24px);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--neutral-800);
+  color: var(--neutral-25);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
 }
 .heatmap-message {
   display: flex;

@@ -1,12 +1,22 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  onMounted,
+  onBeforeUnmount,
+  ref,
+} from "vue";
 import { useRoute } from "vue-router";
-import { Button } from "base-ui-vue";
 import { api } from "../api";
 import { useToasts } from "../stores/toasts";
-import type { ActivitySummary } from "../../../../packages/shared/src";
+import type {
+  ActivitySummary,
+  TrackDisplay,
+  LngLat,
+} from "../../../../packages/shared/src";
 import Icon from "../components/Icon.vue";
 import MetricChart from "../components/MetricChart.vue";
+import MapAttribution from "../components/MapAttribution.vue";
 import { duration, numeric, sportName, pace } from "../lib/format";
 const TrackMap = defineAsyncComponent(
   () => import("../components/TrackMap.vue"),
@@ -21,10 +31,17 @@ const details = ref<{
   laps: Record<string, unknown>[];
   sampleCount: number;
 } | null>(null);
-const coordinates = ref<[number, number][]>([]);
-const mapVisible = ref(false);
-const tileUrl = ref("");
-const mapLoading = ref(false);
+const segments = ref<LngLat[][]>([]);
+const controller = new AbortController();
+onBeforeUnmount(() => {
+  controller.abort();
+  segments.value = [];
+});
+const mapVisible = ref(false),
+  tileUrl = ref(""),
+  mapLoading = ref(false);
+const mapMessage = ref("读取轨迹中…");
+const mapSource = ref<TrackDisplay["source"]>(null);
 const labels = computed(
   () =>
     details.value?.samples.map((row) =>
@@ -46,36 +63,68 @@ const series = (key: string, name: string, color: string) => [
 ];
 async function load() {
   try {
-    activity.value = await api(
-      `/api/v1/activities/${encodeURIComponent(String(route.params.id))}`,
-    );
-    if (activity.value?.files.some((file) => file.status === "ready")) {
-      try {
-        details.value = await api(
-          `/api/v1/activities/${encodeURIComponent(String(route.params.id))}/details`,
-        );
-      } catch (e) {
-        toasts.add(e instanceof Error ? e.message : "曲线不可用", "error");
-      }
-    }
-  } catch (e) {
-    toasts.add(e instanceof Error ? e.message : "加载失败", "error");
+    const current = await api<
+      ActivitySummary & { files: { id: string; status: string }[] }
+    >(`/api/v1/activities/${encodeURIComponent(String(route.params.id))}`, {
+      signal: controller.signal,
+    });
+    if (controller.signal.aborted) return;
+    activity.value = current;
+    // Show the map immediately; chart parsing must not delay the route request.
+    await Promise.all([
+      showMap(),
+      (async () => {
+        if (!current.files.some((file) => file.status === "ready")) return;
+        try {
+          const result = await api<NonNullable<typeof details.value>>(
+            `/api/v1/activities/${encodeURIComponent(String(route.params.id))}/details`,
+            { signal: controller.signal },
+          );
+          if (!controller.signal.aborted) details.value = result;
+        } catch (error) {
+          if (!controller.signal.aborted)
+            toasts.add(
+              error instanceof Error ? error.message : "曲线不可用",
+              "error",
+            );
+        }
+      })(),
+    ]);
+  } catch (error) {
+    if (!controller.signal.aborted)
+      toasts.add(error instanceof Error ? error.message : "加载失败", "error");
   }
 }
 async function showMap() {
+  if (mapLoading.value) return;
   mapLoading.value = true;
+  mapMessage.value = "读取轨迹中…";
   try {
-    const [track, settings] = await Promise.all([
-      api<{ geometry: { coordinates: [number, number][] } }>(
-        `/api/v1/activities/${encodeURIComponent(String(route.params.id))}/track`,
-      ),
-      api<{ mapTileUrl: string }>("/api/v1/settings"),
-    ]);
-    coordinates.value = track.geometry.coordinates;
-    tileUrl.value = settings.mapTileUrl;
-    mapVisible.value = true;
-  } catch (e) {
-    toasts.add(e instanceof Error ? e.message : "轨迹不可用", "error");
+    const id = encodeURIComponent(String(route.params.id));
+    const track = await api<TrackDisplay>(
+      `/api/v1/activities/${id}/track/load`,
+      { method: "POST", signal: controller.signal },
+    );
+    if (controller.signal.aborted) return;
+    mapSource.value = track.source;
+    if (track.segments.some((segment) => segment.length >= 2)) {
+      const settings = await api<{ mapTileUrl: string }>("/api/v1/settings", {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      segments.value = track.segments;
+      tileUrl.value = settings.mapTileUrl;
+      mapVisible.value = true;
+    } else {
+      mapMessage.value =
+        track.status === "not_archived"
+          ? "暂无轨迹"
+          : "本次运动无可绘制 GPS 轨迹";
+    }
+  } catch (error) {
+    if (!controller.signal.aborted)
+      mapMessage.value =
+        error instanceof Error ? error.message : "轨迹读取失败，请重试";
   } finally {
     mapLoading.value = false;
   }
@@ -146,31 +195,10 @@ onMounted(load);
     <section class="panel settings-panel">
       <div class="panel-heading">
         <h2>轨迹</h2>
-        <Button
-          v-if="!mapVisible"
-          class="button secondary"
-          :disabled="
-            mapLoading ||
-            !activity.files.some((file) => file.status === 'ready')
-          "
-          @click="showMap"
-          ><Icon name="location" :size="16" />{{
-            mapLoading ? "读取中…" : "显示轨迹"
-          }}</Button
-        >
+        <MapAttribution v-if="mapVisible" :source="mapSource" />
       </div>
-      <TrackMap
-        v-if="mapVisible"
-        :coordinates="coordinates"
-        :tile-url="tileUrl"
-      />
-      <p v-else class="chart-empty">
-        {{
-          activity.files.some((file) => file.status === "ready")
-            ? "点击显示轨迹"
-            : "暂无轨迹"
-        }}
-      </p>
+      <TrackMap v-if="mapVisible" :segments="segments" :tile-url="tileUrl" />
+      <p v-else class="chart-empty" role="status">{{ mapMessage }}</p>
     </section>
     <div class="trend-grid">
       <section class="panel">
