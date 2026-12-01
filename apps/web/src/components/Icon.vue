@@ -34,6 +34,9 @@ import {
   ExternalLink,
   Copy,
   Ellipsis,
+  Bike,
+  Waves,
+  Dumbbell,
 } from "@lucide/vue";
 import type { Component } from "vue";
 withDefaults(defineProps<{ name: string; size?: number }>(), { size: 20 });
@@ -72,6 +75,9 @@ const icons: Record<string, Component> = {
   external: ExternalLink,
   copy: Copy,
   more: Ellipsis,
+  bike: Bike,
+  swim: Waves,
+  strength: Dumbbell,
 };
 </script>
 <template>

@@ -20,14 +20,41 @@ export function pace(speed: number | null): string {
   const seconds = Math.round(1000 / speed);
   return `${Math.floor(seconds / 60)}′${String(seconds % 60).padStart(2, "0")}″`;
 }
-export const sportName = (type: string) =>
-  ({
-    running: "跑步",
-    cycling: "骑行",
-    walking: "步行",
-    hiking: "徒步",
-    swimming: "游泳",
-    strength_training: "力量训练",
-    treadmill_running: "跑步机",
-    indoor_cycling: "室内骑行",
-  })[type] || type;
+export function compactDuration(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return "—";
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+}
+export function sportEmoji(type: string): string {
+  if (type.includes("running")) return "🏃";
+  if (type.includes("swimming")) return "🏊";
+  if (type.includes("cycling")) return "🚴";
+  return { walking: "🚶", hiking: "🥾", strength_training: "🏋️" }[type] || "🏅";
+}
+export const SPORT_NAMES: Readonly<Record<string, string>> = {
+  running: "跑步",
+  street_running: "跑步",
+  cycling: "骑行",
+  walking: "步行",
+  hiking: "徒步",
+  swimming: "游泳",
+  lap_swimming: "泳池游泳",
+  strength_training: "力量训练",
+  treadmill_running: "跑步机",
+  indoor_cycling: "室内骑行",
+};
+const ENGLISH_SPORT_NAMES: Readonly<Record<string, string>> = {
+  running: "Running",
+  street_running: "Running",
+  cycling: "Cycling",
+  walking: "Walking",
+  hiking: "Hiking",
+  swimming: "Swimming",
+  lap_swimming: "Pool swimming",
+  strength_training: "Strength training",
+  treadmill_running: "Treadmill running",
+  indoor_cycling: "Indoor cycling",
+};
+export const sportName = (type: string, locale: "zh" | "en" = "zh") =>
+  (locale === "en" ? ENGLISH_SPORT_NAMES[type] : SPORT_NAMES[type]) || type;

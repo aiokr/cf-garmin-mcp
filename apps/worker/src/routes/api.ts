@@ -11,6 +11,11 @@ import { applicationOrigin } from "../lib/origin";
 import { stringArray } from "../auth/mcp";
 import { createPat } from "../auth/pat";
 import { createPatSchema } from "../../../../packages/shared/src";
+import { publicSettingsSchema } from "../../../../packages/shared/src";
+import {
+  publicSettings,
+  savePublicSettings,
+} from "../services/public-settings";
 import { providerStatus } from "../providers/garmin/config";
 import { garminCommand } from "../durable-objects/garmin-auth";
 import { seal } from "../lib/crypto";
@@ -483,6 +488,17 @@ apiRoutes.get("/sync/runs", async (c) => {
     data: { items },
     requestId: c.get("requestId"),
   });
+});
+apiRoutes.get("/settings/public", async (c) =>
+  c.json({
+    data: await publicSettings(c.env, c.get("owner").id),
+    requestId: c.get("requestId"),
+  }),
+);
+apiRoutes.put("/settings/public", async (c) => {
+  const settings = parsed(publicSettingsSchema, await body(c.req));
+  await savePublicSettings(c.env, c.get("owner").id, settings);
+  return c.json({ data: { saved: true }, requestId: c.get("requestId") });
 });
 apiRoutes.get("/settings", async (c) => {
   const settings = await c.env.DB.prepare(

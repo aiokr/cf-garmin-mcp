@@ -4,6 +4,7 @@ import { Button } from "base-ui-vue";
 import { api } from "../api";
 import { useToasts } from "../stores/toasts";
 import Icon from "../components/Icon.vue";
+import { usePageRefresh } from "../composables/page-refresh";
 import {
   MCP_SCOPES,
   type PersonalAccessToken,
@@ -134,6 +135,7 @@ async function revoke(clientId: string) {
     busy.value = false;
   }
 }
+usePageRefresh(load, () => loading.value || busy.value);
 onMounted(load);
 </script>
 <template>
@@ -143,13 +145,6 @@ onMounted(load);
         <span class="eyebrow">MCP SERVICE</span>
         <h1>MCP 服务<span class="warm-dot">。</span></h1>
       </div>
-      <Button
-        class="button secondary"
-        aria-label="刷新 MCP 服务"
-        :disabled="loading || busy"
-        @click="load"
-        ><Icon name="refresh" :size="16" />刷新</Button
-      >
     </div>
     <section aria-label="MCP 连接">
       <label for="mcp-url">MCP 连接地址</label>

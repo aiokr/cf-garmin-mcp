@@ -18,11 +18,13 @@ import Icon from "../components/Icon.vue";
 import MetricChart from "../components/MetricChart.vue";
 import MapAttribution from "../components/MapAttribution.vue";
 import { duration, numeric, sportName, pace } from "../lib/format";
+import { usePageRefresh } from "../composables/page-refresh";
 const TrackMap = defineAsyncComponent(
   () => import("../components/TrackMap.vue"),
 );
 const route = useRoute();
 const toasts = useToasts();
+const loading = ref(false);
 const activity = ref<
   (ActivitySummary & { files: { id: string; status: string }[] }) | null
 >(null);
@@ -62,6 +64,7 @@ const series = (key: string, name: string, color: string) => [
   },
 ];
 async function load() {
+  loading.value = true;
   try {
     const current = await api<
       ActivitySummary & { files: { id: string; status: string }[] }
@@ -93,6 +96,8 @@ async function load() {
   } catch (error) {
     if (!controller.signal.aborted)
       toasts.add(error instanceof Error ? error.message : "加载失败", "error");
+  } finally {
+    loading.value = false;
   }
 }
 async function showMap() {
@@ -129,10 +134,11 @@ async function showMap() {
     mapLoading.value = false;
   }
 }
+usePageRefresh(load, () => loading.value || mapLoading.value);
 onMounted(load);
 </script>
 <template>
-  <RouterLink class="text-link back-link" to="/activities"
+  <RouterLink class="text-link back-link" to="/dashboard/activities"
     ><Icon name="previous" :size="16" />运动记录</RouterLink
   >
   <template v-if="activity"

@@ -33,6 +33,8 @@ const props = defineProps<{
   kind?: "line" | "bar";
   min?: number;
   max?: number;
+  scale?: boolean;
+  connectNulls?: boolean;
 }>();
 const element = ref<HTMLElement | null>(null);
 let chart: ECharts | undefined;
@@ -109,7 +111,7 @@ function render() {
         type: "value",
         min: props.min,
         max: props.max,
-        scale: !!props.ranges?.length,
+        scale: props.scale ?? !!props.ranges?.length,
         name: props.unit || "",
         splitLine: {
           lineStyle: {
@@ -128,7 +130,7 @@ function render() {
           color: style.getPropertyValue(series.color).trim(),
           type: props.kind || "line",
           data: series.data,
-          connectNulls: false,
+          connectNulls: props.connectNulls ?? false,
           smooth: false,
           symbolSize: 5,
           lineStyle: { width: 2, type: series.dashed ? "dashed" : "solid" },
@@ -147,6 +149,8 @@ watch(
     props.ranges,
     props.min,
     props.max,
+    props.scale,
+    props.connectNulls,
     hasData.value,
   ],
   render,

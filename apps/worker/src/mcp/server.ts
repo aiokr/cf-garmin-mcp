@@ -297,7 +297,7 @@ function tools(env: Env): Tool[] {
     {
       name: "get_training_status",
       description:
-        "Read device-supported VO2 max, readiness and training load. Each daily item includes training_load and training_load_optimal_low and training_load_optimal_high, Garmin's personal optimal range on the same load scale. latestVo2max is {value,date} for the latest valid VO2 max (ml/kg/min) on or before end, possibly before start; daily vo2max measurements keep their actual dates. Missing metrics and range bounds remain null.",
+        "Read device-supported VO2 max, readiness and training load. Each daily item includes training_load and training_load_optimal_low and training_load_optimal_high, Garmin's personal optimal range on the same load scale. latestVo2max, latestReadiness and latestTrainingLoad are {value,date} for each latest valid metric on or before end, possibly before start. VO2 max is in ml/kg/min. Daily measurements keep their actual dates. Missing metrics and range bounds remain null.",
       scopes: ["training:read"],
       schema: period,
       run: async (input, principal) => {

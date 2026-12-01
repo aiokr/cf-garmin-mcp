@@ -58,6 +58,7 @@ export async function activityHeatmap(
   userId: string,
   year: number | null = null,
   today = dateInZone(APP_TIMEZONE),
+  sport: string | null = null,
 ): Promise<ActivityHeatmap> {
   const range = activityHeatmapRange(year, today);
   const queryEnd = range.end < today ? range.end : today;
@@ -68,16 +69,18 @@ export async function activityHeatmap(
         SUM(CASE WHEN lower(a.eventType)='race' THEN 1 ELSE 0 END) AS raceCount
        FROM activities a JOIN provider_connections c ON c.id=a.connection_id
        WHERE c.user_id=? AND a.local_date BETWEEN ? AND ?
+         AND (? IS NULL OR a.sport_type=?)
        GROUP BY a.local_date ORDER BY a.local_date`,
     )
-      .bind(userId, range.start, queryEnd)
+      .bind(userId, range.start, queryEnd, sport, sport)
       .all<ActivityHeatmapDay>(),
     env.DB.prepare(
       `SELECT DISTINCT CAST(substr(a.local_date,1,4) AS INTEGER) AS year
        FROM activities a JOIN provider_connections c ON c.id=a.connection_id
-       WHERE c.user_id=? AND a.local_date>= '1970-01-01' AND a.local_date<=?`,
+       WHERE c.user_id=? AND a.local_date>= '1970-01-01' AND a.local_date<=?
+         AND (? IS NULL OR a.sport_type=?)`,
     )
-      .bind(userId, today)
+      .bind(userId, today, sport, sport)
       .all<{ year: number }>(),
   ]);
   return {
@@ -298,7 +301,13 @@ export async function dateRows(
       connectionId: null,
       source: "garmin",
       range: { start, end },
-      ...(table === "training_metrics" ? { latestVo2max: null } : {}),
+      ...(table === "training_metrics"
+        ? {
+            latestVo2max: null,
+            latestReadiness: null,
+            latestTrainingLoad: null,
+          }
+        : {}),
     };
   const items = (
     await env.DB.prepare(
@@ -346,13 +355,31 @@ export async function dateRows(
         ...Object.fromEntries(fields.map((field) => [field, null])),
       },
   );
+  const [vo2max, readiness, trainingLoad] =
+    table === "training_metrics"
+      ? await Promise.all([
+          latestVo2max(env, userId, connection.id, end),
+          latestTrainingMetric(env, userId, connection.id, end, "readiness"),
+          latestTrainingMetric(
+            env,
+            userId,
+            connection.id,
+            end,
+            "training_load",
+          ),
+        ])
+      : [null, null, null];
   return {
     items: complete,
     connectionId: connection.id,
     source: "garmin",
     range: { start, end },
     ...(table === "training_metrics"
-      ? { latestVo2max: await latestVo2max(env, userId, connection.id, end) }
+      ? {
+          latestVo2max: vo2max,
+          latestReadiness: readiness,
+          latestTrainingLoad: trainingLoad,
+        }
       : {}),
   };
 }

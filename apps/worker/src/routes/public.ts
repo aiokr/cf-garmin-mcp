@@ -1,0 +1,249 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import type { Env } from "../env";
+import type { PublicActivity } from "../../../../packages/shared/src";
+import { APP_TIMEZONE } from "../config";
+import {
+  activityHeatmap,
+  activityTypes,
+  dateSchema,
+  ownerConnection,
+} from "../services/queries";
+import { dateInZone } from "../services/sync";
+import { base64, unbase64 } from "../lib/crypto";
+import { ServiceError } from "../lib/errors";
+import { publicSettings } from "../services/public-settings";
+import { publicOverview } from "../services/public-overview";
+
+export const publicRoutes = new Hono<{
+  Bindings: Env;
+  Variables: { requestId: string };
+}>();
+const PAGE_SIZE = 16;
+const filters = z.object({
+  year: z.coerce.number().int().min(1970).max(9999).optional(),
+  sport: z.string().min(1).max(60).optional(),
+});
+const pageQuery = filters
+  .omit({ year: true })
+  .extend({
+    start: dateSchema.optional(),
+    end: dateSchema.optional(),
+    cursor: z.string().max(2048).optional(),
+  })
+  .refine((q) => !q.start || !q.end || q.start <= q.end);
+async function ownerId(env: Env) {
+  const state = await env.DB.prepare(
+    "SELECT owner_user_id FROM instance_state WHERE id=1",
+  ).first<{ owner_user_id: string | null }>();
+  return state?.owner_user_id ?? null;
+}
+
+publicRoutes.get("/appearance", async (c) => {
+  const settings = await publicSettings(c.env, (await ownerId(c.env)) ?? "");
+  return c.json({
+    data: { title: settings.publicTitle },
+    requestId: c.get("requestId"),
+  });
+});
+publicRoutes.get("/overview", async (c) =>
+  c.json({
+    data: await publicOverview(
+      c.env,
+      (await ownerId(c.env)) ?? "",
+      dateInZone(APP_TIMEZONE),
+    ),
+    requestId: c.get("requestId"),
+  }),
+);
+publicRoutes.get("/heatmap", async (c) => {
+  const parsed = filters.safeParse(c.req.query());
+  if (!parsed.success) throw new ServiceError("INVALID_INPUT");
+  const id = await ownerId(c.env);
+  const today = dateInZone(APP_TIMEZONE);
+  // An uninitialized instance has no connections; never use an owner supplied by a visitor.
+  const data = await activityHeatmap(
+    c.env,
+    id ?? "",
+    parsed.data.year ?? null,
+    today,
+    parsed.data.sport ?? null,
+  );
+  const settings = await publicSettings(c.env, id ?? "");
+  const running = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS count, SUM(a.distance_m) AS distanceM,
+      SUM(CASE WHEN a.distance_m>0 AND a.duration_s>0 THEN a.distance_m END) AS validDistanceM,
+      SUM(CASE WHEN a.distance_m>0 AND a.duration_s>0 THEN a.duration_s END) AS validDurationS
+     FROM activities a JOIN provider_connections c ON c.id=a.connection_id
+     WHERE c.user_id=? AND a.local_date BETWEEN ? AND ?
+       AND instr(lower(a.sport_type),'running')>0 AND (? IS NULL OR a.sport_type=?)`,
+  )
+    .bind(
+      id ?? "",
+      data.start,
+      data.end < today ? data.end : today,
+      parsed.data.sport ?? null,
+      parsed.data.sport ?? null,
+    )
+    .first<{
+      count: number;
+      distanceM: number | null;
+      validDistanceM: number | null;
+      validDurationS: number | null;
+    }>();
+  data.summary = {
+    runningCount: running?.count ?? 0,
+    runningDistanceM: running?.count ? running.distanceM : 0,
+    ...(settings.publishPace
+      ? {
+          averagePaceSecondsPerKm:
+            running?.validDistanceM && running.validDurationS
+              ? (running.validDurationS / running.validDistanceM) * 1000
+              : null,
+        }
+      : {}),
+  };
+  const connection = id ? await ownerConnection(c.env, id) : null;
+  const records = connection
+    ? (
+        await c.env.DB.prepare(
+          "SELECT type,value,unit FROM personal_records WHERE connection_id=? AND value>0 ORDER BY fetched_at DESC,external_id DESC LIMIT 200",
+        )
+          .bind(connection.id)
+          .all<{ type: string; value: number; unit: string | null }>()
+      ).results
+    : [];
+  // Garmin running PR type IDs and canonical units:
+  // https://github.com/cyberjunky/python-garminconnect/blob/0.3.13/garminconnect/__init__.py#L1652
+  const recordTypes = {
+    "1": "1k",
+    "3": "5k",
+    "4": "10k",
+    "5": "half",
+    "6": "marathon",
+  } as const;
+  const fastestTimes: NonNullable<
+    NonNullable<typeof data.runningRecords>["fastestTimes"]
+  > = { "1k": null, "5k": null, "10k": null, half: null, marathon: null };
+  let longestDistanceM: number | null = null;
+  for (const record of records) {
+    const unit = record.unit?.toLowerCase().trim();
+    if (record.type === "7" && longestDistanceM === null) {
+      if (!unit || ["m", "meter", "meters"].includes(unit))
+        longestDistanceM = record.value;
+      else if (["km", "kilometer", "kilometers"].includes(unit))
+        longestDistanceM = record.value * 1000;
+      continue;
+    }
+    const key = recordTypes[record.type as keyof typeof recordTypes];
+    if (!key || fastestTimes[key] !== null) continue;
+    if (!unit || ["s", "sec", "second", "seconds"].includes(unit))
+      fastestTimes[key] = record.value;
+    else if (["ms", "millisecond", "milliseconds"].includes(unit))
+      fastestTimes[key] = record.value / 1000;
+  }
+  if (longestDistanceM === null) {
+    const longest = await c.env.DB.prepare(
+      "SELECT MAX(a.distance_m) AS distance FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE c.user_id=? AND a.local_date<=? AND instr(lower(a.sport_type),'running')>0 AND a.distance_m>0",
+    )
+      .bind(id ?? "", today)
+      .first<{ distance: number | null }>();
+    longestDistanceM = longest?.distance ?? null;
+  }
+  data.runningRecords = {
+    longestDistanceM,
+    ...(settings.publishPace ? { fastestTimes } : {}),
+  };
+  return c.json({ data, requestId: c.get("requestId") });
+});
+
+publicRoutes.get("/sports", async (c) => {
+  const id = await ownerId(c.env);
+  return c.json({
+    data: id ? await activityTypes(c.env, id) : [],
+    requestId: c.get("requestId"),
+  });
+});
+
+publicRoutes.get("/activities", async (c) => {
+  const parsed = pageQuery.safeParse(c.req.query());
+  if (!parsed.success) throw new ServiceError("INVALID_INPUT");
+  const query = parsed.data;
+  const id = await ownerId(c.env);
+  const today = dateInZone(APP_TIMEZONE);
+  const clauses = ["c.user_id=?", "a.local_date<=?"];
+  const settings = await publicSettings(c.env, id ?? "");
+  const visibility = {
+    publishPace: settings.publishPace,
+    publishHeartRate: settings.publishHeartRate,
+  };
+  const values: (string | number)[] = [id ?? "", today];
+  for (const [column, operator, value] of [
+    ["a.local_date", ">=", query.start],
+    ["a.local_date", "<=", query.end],
+    ["a.sport_type", "=", query.sport],
+  ] as const) {
+    if (value !== undefined) {
+      clauses.push(`${column}${operator}?`);
+      values.push(value);
+    }
+  }
+  const context = JSON.stringify([
+    query.start ?? "",
+    query.end ?? "",
+    query.sport ?? "",
+  ]);
+  const countQuery = c.env.DB.prepare(
+    `SELECT COUNT(*) AS total FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE ${clauses.join(" AND ")}`,
+  ).bind(...values);
+  if (query.cursor) {
+    const cursorSchema = z.object({
+      date: dateSchema,
+      id: z.string().min(1).max(100),
+      context: z.literal(context),
+    });
+    let cursor: z.infer<typeof cursorSchema>;
+    try {
+      cursor = cursorSchema.parse(
+        JSON.parse(new TextDecoder().decode(unbase64(query.cursor))),
+      );
+    } catch {
+      throw new ServiceError("INVALID_CURSOR");
+    }
+    clauses.push("(a.local_date<? OR (a.local_date=? AND a.id<?))");
+    values.push(cursor.date, cursor.date, cursor.id);
+  }
+  // Only publish explicitly enabled performance fields; keep account metadata and GPS private.
+  const [pageResult, count] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT a.id,a.name,a.sport_type,a.eventType,a.local_date,a.duration_s,a.distance_m,
+       CASE WHEN ${settings.publishPace ? 1 : 0}=1 THEN a.avg_speed_mps ELSE NULL END AS avg_speed_mps,
+       CASE WHEN ${settings.publishHeartRate ? 1 : 0}=1 THEN a.avg_hr ELSE NULL END AS avg_hr
+     FROM activities a JOIN provider_connections c ON c.id=a.connection_id
+     WHERE ${clauses.join(" AND ")} ORDER BY a.local_date DESC,a.id DESC LIMIT ${PAGE_SIZE + 1}`,
+    )
+      .bind(...values)
+      .all<PublicActivity>(),
+    countQuery.first<{ total: number }>(),
+  ]);
+  const rows = pageResult.results;
+  const totalPages = Math.ceil((count?.total ?? 0) / PAGE_SIZE);
+  const items = rows.slice(0, PAGE_SIZE).map((row) => {
+    if (!settings.publishPace) delete row.avg_speed_mps;
+    if (!settings.publishHeartRate) delete row.avg_hr;
+    return row;
+  });
+  const last = items.at(-1);
+  const nextCursor =
+    rows.length > PAGE_SIZE && last
+      ? base64(
+          new TextEncoder().encode(
+            JSON.stringify({ date: last.local_date, id: last.id, context }),
+          ),
+        )
+      : null;
+  return c.json({
+    data: { items, nextCursor, visibility, totalPages },
+    requestId: c.get("requestId"),
+  });
+});

@@ -48,8 +48,8 @@ export function authOptions(env: Env, requestUrl: string) {
     logger: { disabled: true },
     plugins: [
       oauthProvider({
-        loginPage: "/login",
-        consentPage: "/consent",
+        loginPage: "/dashboard/login",
+        consentPage: "/dashboard/consent",
         disableJwtPlugin: true,
         scopes: [
           "profile:read",

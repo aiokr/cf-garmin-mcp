@@ -49,7 +49,7 @@ async function grant(name: string, scope: string) {
   });
   expect(authorization.status, await authorization.clone().text()).toBe(302);
   const consentUrl = new URL(authorization.headers.get("Location")!, origin);
-  expect(consentUrl.pathname).toBe("/consent");
+  expect(consentUrl.pathname).toBe("/dashboard/consent");
   const preview = await request("/api/v1/oauth/request" + consentUrl.search, {
     headers: { Cookie: cookie },
   });

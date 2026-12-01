@@ -7,6 +7,7 @@ import type { ActivitySummary } from "../../../../packages/shared/src";
 import ActivityTable from "../components/ActivityTable.vue";
 import EmptyState from "../components/EmptyState.vue";
 import Icon from "../components/Icon.vue";
+import { usePageRefresh } from "../composables/page-refresh";
 const toasts = useToasts();
 const items = ref<ActivitySummary[]>([]);
 const cursor = ref<string | null>(null);
@@ -39,6 +40,10 @@ async function load(more = false) {
 watch([search, sport, start, end], () => {
   cursor.value = null;
 });
+usePageRefresh(
+  () => load(),
+  () => loading.value,
+);
 onMounted(() => load());
 </script>
 <template>
@@ -47,16 +52,9 @@ onMounted(() => load());
       <span class="eyebrow">EVERY MOVE COUNTS</span>
       <h1>运动记录<span class="warm-dot">。</span></h1>
     </div>
-    <RouterLink class="button secondary" to="/activities/routes"
+    <RouterLink class="button secondary" to="/dashboard/activities/routes"
       >路线总览</RouterLink
     >
-    <Button
-      class="icon-button"
-      aria-label="刷新记录"
-      :disabled="loading"
-      @click="load()"
-      ><Icon name="refresh"
-    /></Button>
   </div>
   <form class="filter-bar" @submit.prevent="load()">
     <input

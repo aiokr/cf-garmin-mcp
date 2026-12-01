@@ -12,15 +12,41 @@ import type {
   ActivityHeatmap,
   ActivityHeatmapDay,
 } from "../../../../packages/shared/src";
-import { api } from "../api";
+import { activityHeatmapRange } from "../../../../packages/shared/src";
+import { api, ApiError } from "../api";
 import {
   activityCalendar,
   activityDayDescription,
   activityLevel,
 } from "../lib/activity-heatmap";
-import { numeric } from "../lib/format";
+import { numeric, pace } from "../lib/format";
 
-const props = defineProps<{ today: string; refreshKey: number }>();
+const props = withDefaults(
+  defineProps<{
+    today: string;
+    refreshKey: number;
+    endpoint?: string;
+    sport?: string;
+    selectedDate?: string;
+    showSummary?: boolean;
+    locale?: "zh" | "en";
+  }>(),
+  {
+    endpoint: "/api/v1/activities/heatmap",
+    sport: "",
+    selectedDate: "",
+    showSummary: true,
+    locale: "zh",
+  },
+);
+function text(en: string, zh: string) {
+  return props.locale === "en" ? en : zh;
+}
+const emit = defineEmits<{
+  rangeChange: [range: { start: string; end: string }];
+  selectDate: [date: string];
+  dataChange: [data: ActivityHeatmap | null];
+}>();
 const year = ref<number | null>(null);
 const data = ref<ActivityHeatmap | null>(null);
 const loading = ref(false);
@@ -47,28 +73,43 @@ const totalSeconds = computed(() => {
 });
 const defaultFocus = computed(() => {
   const end = data.value?.end || today.value;
-  return end < today.value ? end : today.value;
+  const latest = data.value?.days
+    .slice()
+    .reverse()
+    .find((day) => day.count > 0 && day.date <= today.value);
+  return latest?.date || (end < today.value ? end : today.value);
 });
 function description(day: ActivityHeatmapDay) {
-  if (day.date > today.value) return `${day.date} · 尚未到来`;
-  return activityDayDescription(day);
+  if (day.date > today.value)
+    return `${day.date} · ${text("Upcoming", "尚未到来")}`;
+  return activityDayDescription(day, props.locale);
 }
 async function load() {
   const id = ++requestId;
+  emit("dataChange", null);
+  emit("rangeChange", activityHeatmapRange(year.value, props.today));
   loading.value = true;
   error.value = "";
   focusDate.value = "";
   data.value = null;
   try {
-    const result = await api<ActivityHeatmap>(
-      `/api/v1/activities/heatmap${year.value === null ? "" : `?year=${year.value}`}`,
-    );
+    const query = new URLSearchParams();
+    if (year.value !== null) query.set("year", String(year.value));
+    if (props.sport) query.set("sport", props.sport);
+    const result = await api<ActivityHeatmap>(`${props.endpoint}?${query}`);
     if (id !== requestId) return;
     data.value = result;
+    emit("dataChange", result);
     years.value = result.years;
   } catch (e) {
     if (id === requestId)
-      error.value = e instanceof Error ? e.message : "加载失败";
+      error.value =
+        e instanceof ApiError && props.locale !== "en"
+          ? e.message
+          : text(
+              "Unable to load the activity heatmap. Please try again.",
+              "暂时无法读取运动热力图，请稍后重试。",
+            );
   } finally {
     if (id === requestId) {
       loading.value = false;
@@ -89,12 +130,17 @@ function moveFocus(event: KeyboardEvent, index: number) {
   const offset = offsets[event.key];
   if (offset === undefined) return;
   event.preventDefault();
-  const next = calendar.value.cells[index + offset];
-  if (!next || next.date > today.value) return;
+  let nextIndex = index + offset;
+  let next = calendar.value.cells[nextIndex];
+  while (next && (!next.count || next.date > today.value)) {
+    nextIndex += offset;
+    next = calendar.value.cells[nextIndex];
+  }
+  if (!next) return;
   const grid = (event.currentTarget as HTMLElement).parentElement;
   grid?.querySelector<HTMLButtonElement>(`[data-date="${next.date}"]`)?.focus();
 }
-watch(() => [year.value, props.refreshKey, props.today], load, {
+watch(() => [year.value, props.refreshKey, props.today, props.sport], load, {
   immediate: true,
 });
 </script>
@@ -105,14 +151,20 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
     :aria-busy="loading"
   >
     <div class="panel-heading heatmap-heading">
-      <h2 id="activity-heatmap-title">运动热力图</h2>
-      <div class="heatmap-years" role="group" aria-label="热力图年份">
+      <h2 id="activity-heatmap-title">
+        {{ text("Activity heatmap", "运动热力图") }}
+      </h2>
+      <div
+        class="heatmap-years"
+        role="group"
+        :aria-label="text('Heatmap year', '热力图年份')"
+      >
         <Button
           type="button"
           class="heatmap-year"
           :aria-pressed="year === null"
           @click="year = null"
-          >近一年</Button
+          >{{ text("Past year", "近一年") }}</Button
         >
         <Button
           v-for="item in years"
@@ -125,18 +177,67 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
         >
       </div>
     </div>
-    <p v-if="loading" class="heatmap-message" role="status">读取运动记录…</p>
-    <p v-else-if="error" class="heatmap-message" role="alert">{{ error }}</p>
-    <p v-else-if="!totalCount" class="heatmap-message chart-empty">暂无数据</p>
+    <p v-if="loading" class="heatmap-message" role="status">
+      {{ text("Loading activities…", "读取运动记录…") }}
+    </p>
+    <div v-else-if="error" class="heatmap-message" role="alert">
+      {{ error }}
+      <Button type="button" class="button secondary" @click="load">{{
+        text("Retry", "重试")
+      }}</Button>
+    </div>
+    <p v-else-if="!totalCount" class="heatmap-message chart-empty">
+      {{ text("No data yet", "暂无数据") }}
+    </p>
     <template v-else>
-      <div class="heatmap-summary">
-        <strong>{{ numeric(totalCount) }}<small> 次运动</small></strong>
-        <span
-          >{{ data?.days.length || 0 }} 个运动日 ·
+      <div v-if="showSummary" class="heatmap-summary">
+        <strong
+          >{{ numeric(totalCount)
+          }}<small> {{ text("activities", "次运动") }}</small></strong
+        >
+        <template v-if="data?.summary">
+          <span
+            >{{ numeric(data.summary.runningCount) }}
+            {{ text("runs", "次跑步") }}</span
+          >
+          <span :title="text('Total running distance', '跑步总距离')"
+            >{{
+              numeric(
+                data.summary.runningDistanceM === null
+                  ? null
+                  : data.summary.runningDistanceM / 1000,
+                2,
+              )
+            }}
+            {{ text("km", "千米") }}</span
+          >
+          <span
+            v-if="'averagePaceSecondsPerKm' in data.summary"
+            :title="
+              text(
+                'Distance-weighted running pace, using runs with valid distance and duration.',
+                '按距离加权的跑步平均配速，仅统计距离和时长均有效的跑步',
+              )
+            "
+            >{{ text("Average pace", "平均配速") }}
+            {{
+              pace(
+                data.summary.averagePaceSecondsPerKm
+                  ? 1000 / data.summary.averagePaceSecondsPerKm
+                  : null,
+              )
+            }}</span
+          >
+        </template>
+        <span v-else
+          >{{ data?.days.length || 0 }} {{ text("active days", "个运动日") }} ·
           {{
             totalSeconds === null
-              ? "时长暂无数据"
-              : `累计 ${numeric(totalSeconds / 3600, 1)} 小时`
+              ? text("Duration unavailable", "时长暂无数据")
+              : text(
+                  `${numeric(totalSeconds / 3600, 1)} hours total`,
+                  `累计 ${numeric(totalSeconds / 3600, 1)} 小时`,
+                )
           }}</span
         >
       </div>
@@ -145,7 +246,11 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
           ref="plot"
           class="heatmap-plot"
           role="region"
-          :aria-label="year === null ? '近一年运动日历' : `${year} 年运动日历`"
+          :aria-label="
+            year === null
+              ? text('Activity calendar for the past year', '近一年运动日历')
+              : text(`Activity calendar for ${year}`, `${year} 年运动日历`)
+          "
         >
           <div
             class="heatmap-calendar"
@@ -161,6 +266,7 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
                   :data-level="activityLevel(day)"
                   :data-race="day.raceCount > 0"
                   :data-future="day.date > today"
+                  :data-selected="day.date === selectedDate"
                   :disabled="!day.count || day.date > today"
                   :aria-label="description(day)"
                   :payload="description(day)"
@@ -168,6 +274,7 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
                   :tabindex="day.date === (focusDate || defaultFocus) ? 0 : -1"
                   @focus="focusDate = day.date"
                   @keydown="moveFocus($event, index)"
+                  @click="emit('selectDate', day.date)"
                 />
                 <span
                   v-else
@@ -189,7 +296,15 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
           </TooltipPositioner>
         </TooltipPortal>
       </TooltipRoot>
-      <div class="heatmap-race-legend"><i aria-hidden="true" />比赛</div>
+      <div
+        class="heatmap-footer"
+        :style="{ '--heatmap-grid-width': `${calendar.weekCount * 14 - 3}px` }"
+      >
+        <div class="heatmap-race-legend">
+          <i aria-hidden="true" />{{ text("Race", "比赛") }}
+        </div>
+        <slot name="legend-end" />
+      </div>
     </template>
   </section>
 </template>
@@ -269,12 +384,18 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
   overflow-y: hidden;
   scrollbar-width: none;
 }
+.heatmap-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 24px 8px;
+}
 .heatmap-race-legend {
   display: flex;
   align-items: center;
   flex-shrink: 0;
   gap: 5px;
-  margin: 16px 24px 8px;
   color: var(--text-2);
   font-size: 10px;
   line-height: 12px;
@@ -319,6 +440,10 @@ watch(() => [year.value, props.refreshKey, props.today], load, {
 }
 .heatmap-cell[data-race="true"] {
   background: var(--accent-warm-300);
+}
+.heatmap-cell[data-selected="true"] {
+  outline: 2px solid var(--text-1);
+  outline-offset: 2px;
 }
 .heatmap-cell[data-future="true"] {
   opacity: 0.35;

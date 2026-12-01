@@ -7,6 +7,8 @@ import { useSession } from "../stores/session";
 import { useConnections } from "../stores/connections";
 import Icon from "../components/Icon.vue";
 import ConnectionActions from "../components/ConnectionActions.vue";
+import PublicSettings from "../components/PublicSettings.vue";
+import { usePageRefresh } from "../composables/page-refresh";
 import type { TrackStatus } from "../../../../packages/shared/src";
 const trackCoverage = ref<TrackStatus | null>(null);
 const trackBusy = computed(() =>
@@ -22,10 +24,12 @@ const session = useSession();
 const connections = useConnections();
 const toasts = useToasts();
 const busy = ref(false);
+const loading = ref(false);
 const sections = [
   { id: "connection", title: "Garmin 连接", icon: "link" },
   { id: "sync", title: "数据同步", icon: "refresh" },
   { id: "history", title: "同步记录", icon: "clock" },
+  { id: "public", title: "公开主页与隐私", icon: "location" },
   { id: "security", title: "账户安全", icon: "shield" },
 ] as const;
 const activeSection = ref<(typeof sections)[number]["id"]>("connection");
@@ -124,6 +128,7 @@ const streams: Record<string, string> = {
   devices: "设备与纪录",
 };
 async function load() {
+  loading.value = true;
   try {
     const [, runData, config, coverage] = await Promise.all([
       connections.load(),
@@ -153,6 +158,8 @@ async function load() {
       timer = setTimeout(load, 10_000);
   } catch (e) {
     toasts.add(e instanceof Error ? e.message : "加载失败", "error");
+  } finally {
+    loading.value = false;
   }
 }
 async function action(operation: () => Promise<unknown>, success = "") {
@@ -249,6 +256,7 @@ async function changePassword() {
     toasts.add("密码已更新");
   });
 }
+usePageRefresh(load, () => loading.value || busy.value);
 onMounted(() => {
   load();
   scheduleSectionUpdate();
@@ -274,14 +282,6 @@ onBeforeUnmount(() => {
           <p>账户设置</p>
         </div>
       </div>
-      <Button
-        class="button secondary"
-        aria-label="刷新设置"
-        :disabled="busy"
-        @click="load"
-      >
-        <Icon name="refresh" :size="16" />刷新
-      </Button>
     </header>
     <div class="settings-layout">
       <nav class="settings-nav" aria-label="本页目录">
@@ -383,7 +383,7 @@ onBeforeUnmount(() => {
             <div class="row-actions">
               <RouterLink
                 v-if="connection.status === 'revoked'"
-                to="/activities"
+                to="/dashboard/activities"
                 class="text-link"
                 >历史记录</RouterLink
               ><template v-else>
@@ -643,6 +643,7 @@ onBeforeUnmount(() => {
             >
           </div>
         </section>
+        <PublicSettings />
         <section
           id="settings-security"
           tabindex="-1"

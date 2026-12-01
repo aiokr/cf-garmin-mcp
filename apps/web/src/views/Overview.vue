@@ -11,11 +11,13 @@ import EmptyState from "../components/EmptyState.vue";
 import ActivityHeatmap from "../components/ActivityHeatmap.vue";
 import ActivityTable from "../components/ActivityTable.vue";
 import { numeric, relativeDate } from "../lib/format";
+import { usePageRefresh } from "../composables/page-refresh";
 const session = useSession();
 const connections = useConnections();
 const toasts = useToasts();
 const data = ref<Dashboard | null>(null);
 const loading = ref(true);
+const refreshing = ref(false);
 const syncing = ref(false);
 const heatmapRevision = ref(0);
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -60,6 +62,7 @@ const cards = computed(() => [
   },
 ]);
 async function load() {
+  refreshing.value = true;
   try {
     data.value = await api<Dashboard>("/api/v1/dashboard");
     heatmapRevision.value++;
@@ -78,6 +81,7 @@ async function load() {
     toasts.add(e instanceof Error ? e.message : "加载失败。", "error");
   } finally {
     loading.value = false;
+    refreshing.value = false;
   }
 }
 async function sync() {
@@ -95,6 +99,7 @@ async function sync() {
     syncing.value = false;
   }
 }
+usePageRefresh(load, () => loading.value || refreshing.value || syncing.value);
 onMounted(load);
 onBeforeUnmount(() => clearTimeout(timer));
 </script>
@@ -107,12 +112,6 @@ onBeforeUnmount(() => clearTimeout(timer));
     <div class="overview-actions">
       <div class="heading-actions">
         <Button
-          class="button secondary"
-          aria-label="刷新数据"
-          :disabled="loading"
-          @click="load"
-          ><Icon name="refresh" :size="16" />刷新</Button
-        ><Button
           v-if="connections.connected"
           class="button secondary"
           :disabled="syncing"
@@ -140,7 +139,7 @@ onBeforeUnmount(() => clearTimeout(timer));
       <h2>连接 Garmin</h2>
       <p>查看运动、健康与训练数据。</p>
     </div>
-    <RouterLink class="button primary" to="/settings"
+    <RouterLink class="button primary" to="/dashboard/settings"
       >连接账号<Icon name="arrow" :size="17"
     /></RouterLink>
   </section>
@@ -183,7 +182,7 @@ onBeforeUnmount(() => clearTimeout(timer));
       <section class="overview-recovery" aria-labelledby="recovery-title">
         <div class="panel-heading">
           <h2 id="recovery-title">恢复与训练</h2>
-          <RouterLink to="/training" class="text-link"
+          <RouterLink to="/dashboard/training" class="text-link"
             >查看<Icon name="arrow" :size="16"
           /></RouterLink>
         </div>
@@ -224,7 +223,7 @@ onBeforeUnmount(() => clearTimeout(timer));
   <section class="panel recent-panel">
     <div class="panel-heading">
       <h2>最近的运动</h2>
-      <RouterLink class="text-link" to="/activities"
+      <RouterLink class="text-link" to="/dashboard/activities"
         >全部记录 <Icon name="arrow" :size="16"
       /></RouterLink>
     </div>

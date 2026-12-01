@@ -1,16 +1,22 @@
 import type { ActivityHeatmapDay } from "../../../../packages/shared/src";
 
 const DAY_MS = 86_400_000;
-export function activityDayDescription(day: ActivityHeatmapDay): string {
-  const prefix = day.raceCount > 0 ? "比赛日 · " : "";
+export function activityDayDescription(
+  day: ActivityHeatmapDay,
+  locale: "zh" | "en" = "zh",
+): string {
+  const english = locale === "en";
+  const prefix =
+    day.raceCount > 0 ? (english ? "Race day · " : "比赛日 · ") : "";
+  if (english && !day.count) return `${day.date} · No activity`;
   if (day.count && day.durationSeconds === null)
-    return `${prefix}${day.date} · 运动时长暂无数据`;
+    return `${prefix}${day.date} · ${english ? "Activity duration unavailable" : "运动时长暂无数据"}`;
   const minutes = Math.floor(Math.max(0, day.durationSeconds || 0) / 60);
   const hours = Math.floor(minutes / 60);
   const duration = hours
     ? `${hours}h${String(minutes % 60).padStart(2, "0")}m`
     : `${minutes}m`;
-  return `${prefix}${day.date} · 运动 ${duration}`;
+  return `${prefix}${day.date} · ${english ? "Activity" : "运动"} ${duration}`;
 }
 
 export function activityLevel(day: ActivityHeatmapDay): number {

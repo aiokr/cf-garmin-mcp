@@ -7,6 +7,7 @@ import { useToasts } from "../stores/toasts";
 import MetricChart from "../components/MetricChart.vue";
 import { numeric } from "../lib/format";
 import type { ChartRange, ChartSeries } from "../lib/chart-ranges";
+import { usePageRefresh } from "../composables/page-refresh";
 type TrendChart = {
   title: string;
   key: string;
@@ -17,16 +18,20 @@ type TrendChart = {
   rangeOnly?: boolean;
   min?: number;
   max?: number;
+  scale?: boolean;
+  connectNulls?: boolean;
 };
 const route = useRoute();
 const toasts = useToasts();
-const training = computed(() => route.path === "/training");
+const training = computed(() => route.path === "/dashboard/training");
 const end = ref(new Date().toLocaleDateString("en-CA"));
 const start = ref(
   new Date(Date.now() - 29 * 86400_000).toLocaleDateString("en-CA"),
 );
 const items = ref<Record<string, unknown>[]>([]);
 const latestVo2max = ref<{ value: number; date: string } | null>(null);
+const latestReadiness = ref<{ value: number; date: string } | null>(null);
+const latestTrainingLoad = ref<{ value: number; date: string } | null>(null);
 const loading = ref(false);
 const charts = computed<TrendChart[]>(() =>
   training.value
@@ -36,6 +41,8 @@ const charts = computed<TrendChart[]>(() =>
           key: "vo2max",
           unit: "ml/kg/min",
           color: "--primary-500",
+          scale: true,
+          connectNulls: true,
         },
         {
           title: "训练准备度",
@@ -119,6 +126,12 @@ function value(row: Record<string, unknown> | undefined, key: string) {
     ? number / (key === "sleep_seconds" ? 3600 : 1)
     : null;
 }
+function latestValue(key: string) {
+  if (key === "vo2max") return latestVo2max.value?.value;
+  if (key === "readiness") return latestReadiness.value?.value;
+  if (key === "training_load") return latestTrainingLoad.value?.value;
+  return value(items.value.at(-1), key);
+}
 function series(chart: TrendChart): ChartSeries[] {
   if (chart.rangeOnly) return [];
   const result: ChartSeries[] = [
@@ -177,17 +190,22 @@ async function load() {
     const result = await api<{
       items: Record<string, unknown>[];
       latestVo2max?: { value: number; date: string } | null;
+      latestReadiness?: { value: number; date: string } | null;
+      latestTrainingLoad?: { value: number; date: string } | null;
     }>(
       `/api/v1/${training.value ? "training" : "health"}?${new URLSearchParams({ start: start.value, end: end.value })}`,
     );
     items.value = result.items;
     latestVo2max.value = result.latestVo2max ?? null;
+    latestReadiness.value = result.latestReadiness ?? null;
+    latestTrainingLoad.value = result.latestTrainingLoad ?? null;
   } catch (e) {
     toasts.add(e instanceof Error ? e.message : "加载失败", "error");
   } finally {
     loading.value = false;
   }
 }
+usePageRefresh(load, () => loading.value);
 onMounted(load);
 watch(training, load);
 </script>
@@ -220,12 +238,7 @@ watch(training, load);
           {{
             chart.range && chart.range.name === "每日范围"
               ? rangeLabel(items.at(-1), chart)
-              : numeric(
-                  chart.key === "vo2max"
-                    ? latestVo2max?.value
-                    : value(items.at(-1), chart.key),
-                  1,
-                )
+              : numeric(latestValue(chart.key), 1)
           }}
           <small class="muted-label">{{ chart.unit }}</small></strong
         >
@@ -243,6 +256,8 @@ watch(training, load);
         :unit="chart.unit"
         :min="chart.min"
         :max="chart.max"
+        :scale="chart.scale"
+        :connect-nulls="chart.connectNulls"
       />
       <p
         v-if="chart.key === 'vo2max' && latestVo2max"

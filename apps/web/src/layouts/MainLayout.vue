@@ -1,17 +1,39 @@
 <script setup lang="ts">
 import Header from "../components/Header.vue";
 import Sidebar from "../components/Sidebar.vue";
+import Icon from "../components/Icon.vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useSession } from "../stores/session";
 import { useConnections } from "../stores/connections";
 import { useToasts } from "../stores/toasts";
+import { providePageRefresh } from "../composables/page-refresh";
+import { api } from "../api";
+const publicTitle = ref("Activity Log");
 
 const route = useRoute();
+watch(
+  () => route.path,
+  async (path) => {
+    document.documentElement.lang = path === "/" ? "en" : "zh-CN";
+    if (path !== "/") return;
+    document.title = publicTitle.value;
+    try {
+      publicTitle.value = (
+        await api<{ title: string }>("/api/public/appearance")
+      ).title;
+      if (route.path === "/") document.title = publicTitle.value;
+    } catch {
+      publicTitle.value = "Activity Log";
+    }
+  },
+  { immediate: true },
+);
 const router = useRouter();
 const session = useSession();
 const connections = useConnections();
 const toasts = useToasts();
+const pageRefresh = providePageRefresh();
 watch(
   () => session.owner?.id,
   (id) => {
@@ -43,7 +65,8 @@ const drawerOpen = computed(
     isMobile.value &&
     sidebarOpen.value &&
     !!session.owner &&
-    route.path !== "/login",
+    route.path.startsWith("/dashboard") &&
+    route.path !== "/dashboard/login",
 );
 function focusMenu() {
   document.querySelector<HTMLButtonElement>(".menu-button")?.focus();
@@ -119,16 +142,22 @@ onBeforeUnmount(() =>
 async function logout() {
   try {
     await session.signOut();
-    await router.push("/login");
+    await router.push("/dashboard/login");
   } catch {
     toasts.add("退出失败，请重试。", "error");
   }
 }
 </script>
 <template>
-  <a class="skip-link" href="#main" :inert="drawerOpen">跳转到主要内容</a>
+  <a class="skip-link" href="#main" :inert="drawerOpen">{{
+    route.path === "/" ? "Skip to main content" : "跳转到主要内容"
+  }}</a>
   <div
-    v-if="session.owner && route.path !== '/login'"
+    v-if="
+      session.owner &&
+      route.path.startsWith('/dashboard') &&
+      route.path !== '/dashboard/login'
+    "
     class="app-shell"
     :class="{ 'is-sidebar-open': sidebarOpen }"
   >
@@ -156,6 +185,9 @@ async function logout() {
         :title="String(route.meta.title || '')"
         :sidebar-open="sidebarOpen"
         :dark="dark"
+        :show-refresh="!!pageRefresh"
+        :refresh-disabled="pageRefresh?.disabled() ?? true"
+        @refresh="pageRefresh?.run()"
         @toggle-sidebar="toggleSidebar"
         @toggle-theme="toggleTheme"
       />
@@ -165,6 +197,32 @@ async function logout() {
     </div>
   </div>
   <main v-else id="main" tabindex="-1">
+    <div v-if="route.path === '/'" class="public-toolbar">
+      <span class="brand">{{ publicTitle }}</span>
+      <button
+        class="icon-button"
+        type="button"
+        :aria-label="dark ? 'Switch to light theme' : 'Switch to dark theme'"
+        @click="toggleTheme"
+      >
+        <Icon :name="dark ? 'sun' : 'moon'" :size="18" />
+      </button>
+    </div>
     <slot />
   </main>
 </template>
+<style scoped>
+.public-toolbar {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px 28px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+@media (max-width: 600px) {
+  .public-toolbar {
+    padding: 20px;
+  }
+}
+</style>

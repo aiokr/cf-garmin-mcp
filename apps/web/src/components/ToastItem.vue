@@ -3,7 +3,7 @@ import { onMounted, onBeforeUnmount } from "vue";
 import { Button } from "base-ui-vue";
 import Icon from "./Icon.vue";
 import type { Toast } from "../stores/toasts";
-const props = defineProps<{ toast: Toast }>();
+const props = defineProps<{ toast: Toast; english?: boolean }>();
 const emit = defineEmits<{ dismiss: [id: number] }>();
 let remaining = props.toast.type === "error" ? 8000 : 4000;
 let started = 0;
@@ -75,7 +75,7 @@ onBeforeUnmount(() => {
     </p>
     <Button
       class="icon-button toast-close"
-      aria-label="关闭通知"
+      :aria-label="english ? 'Dismiss notification' : '关闭通知'"
       @click="emit('dismiss', toast.id)"
       ><Icon name="close" :size="16"
     /></Button>

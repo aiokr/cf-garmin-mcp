@@ -8,6 +8,7 @@ import { createAuth } from "./auth/config";
 import { initializeOwner, isInitialized } from "./auth/bootstrap";
 import { SCOPES } from "./auth/mcp";
 import { apiRoutes } from "./routes/api";
+import { publicRoutes } from "./routes/public";
 import { mcpResponse } from "./mcp/server";
 import { ServiceError } from "./lib/errors";
 import { applicationOrigin } from "./lib/origin";
@@ -196,6 +197,7 @@ app.on(["GET", "POST", "OPTIONS"], "/api/auth/*", async (c) => {
   const response = await stub.fetch(request);
   return new Response(response.body, response);
 });
+app.route("/api/public", publicRoutes);
 app.use("/api/v1/*", async (c, next) => {
   const session = await createAuth(c.env, c.req.url).api.getSession({
     headers: c.req.raw.headers,

@@ -3,8 +3,18 @@ import { Button } from "base-ui-vue";
 import { Menu } from "@lucide/vue";
 import Icon from "./Icon.vue";
 
-defineProps<{ title: string; sidebarOpen: boolean; dark: boolean }>();
-const emit = defineEmits<{ "toggle-sidebar": []; "toggle-theme": [] }>();
+defineProps<{
+  title: string;
+  sidebarOpen: boolean;
+  dark: boolean;
+  showRefresh: boolean;
+  refreshDisabled: boolean;
+}>();
+const emit = defineEmits<{
+  "toggle-sidebar": [];
+  "toggle-theme": [];
+  refresh: [];
+}>();
 </script>
 <template>
   <header class="topbar">
@@ -22,6 +32,16 @@ const emit = defineEmits<{ "toggle-sidebar": []; "toggle-theme": [] }>();
       <span class="breadcrumb">{{ title }}</span>
     </div>
     <div class="topbar-actions">
+      <Button
+        v-if="showRefresh"
+        type="button"
+        class="icon-button"
+        :aria-label="`刷新${title || '当前页面'}`"
+        :title="`刷新${title || '当前页面'}`"
+        :disabled="refreshDisabled"
+        @click="emit('refresh')"
+        ><Icon name="refresh"
+      /></Button>
       <Button
         class="icon-button"
         :aria-label="dark ? '切换浅色主题' : '切换深色主题'"

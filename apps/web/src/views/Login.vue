@@ -43,7 +43,8 @@ async function submit() {
       if (result.error) throw new Error(result.error.message || "登录失败");
       password.value = "";
       await session.refresh();
-      if (!window.location.search.includes("sig=")) await router.push("/");
+      if (!window.location.search.includes("sig="))
+        await router.push("/dashboard");
     }
   } catch (e) {
     toasts.add(

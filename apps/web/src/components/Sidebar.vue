@@ -8,22 +8,22 @@ defineProps<{ owner: Owner }>();
 const emit = defineEmits<{ navigate: []; logout: [] }>();
 const route = useRoute();
 const navigation = [
-  { path: "/", title: "总览", icon: "grid" },
-  { path: "/activities", title: "运动记录", icon: "activity" },
-  { path: "/health", title: "健康趋势", icon: "heart" },
-  { path: "/training", title: "训练状态", icon: "training" },
-  { path: "/mcp-service", title: "MCP 服务", icon: "link" },
-  { path: "/settings", title: "设置", icon: "settings" },
+  { path: "/dashboard", title: "总览", icon: "grid" },
+  { path: "/dashboard/activities", title: "运动记录", icon: "activity" },
+  { path: "/dashboard/health", title: "健康趋势", icon: "heart" },
+  { path: "/dashboard/training", title: "训练状态", icon: "training" },
+  { path: "/dashboard/mcp-service", title: "MCP 服务", icon: "link" },
+  { path: "/dashboard/settings", title: "设置", icon: "settings" },
 ];
 function isActive(path: string) {
-  return path === "/"
-    ? route.path === "/"
+  return path === "/dashboard"
+    ? route.path === "/dashboard"
     : route.path === path || route.path.startsWith(path + "/");
 }
 </script>
 <template>
   <div class="sidebar-top">
-    <RouterLink to="/" class="brand" @click="emit('navigate')">
+    <RouterLink to="/dashboard" class="brand" @click="emit('navigate')">
       CF-Garmin-MCP
     </RouterLink>
   </div>

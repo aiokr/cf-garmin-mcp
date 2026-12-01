@@ -21,9 +21,12 @@ defineProps<{ items: ActivitySummary[] }>();
       <tbody>
         <tr v-for="item in items" :key="item.id">
           <td>
-            <RouterLink :to="`/activities/${item.id}`" class="activity-title">{{
-              item.name
-            }}</RouterLink><small>{{ sportName(item.sport_type) }}</small>
+            <RouterLink
+              :to="`/dashboard/activities/${item.id}`"
+              class="activity-title"
+              >{{ item.name }}</RouterLink><small>{{
+              sportName(item.sport_type)
+            }}</small>
           </td>
           <td>{{ item.local_date }}</td>
           <td>
@@ -40,7 +43,7 @@ defineProps<{ items: ActivitySummary[] }>();
           <td>{{ numeric(item.avg_hr) }} <small>bpm</small></td>
           <td>
             <RouterLink
-              :to="`/activities/${item.id}`"
+              :to="`/dashboard/activities/${item.id}`"
               :aria-label="`查看${item.name}`"
               ><Icon name="arrow" :size="16"
             /></RouterLink>

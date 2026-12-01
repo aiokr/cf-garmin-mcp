@@ -10,6 +10,7 @@ import {
 import { Button } from "base-ui-vue";
 import { api } from "../api";
 import MapAttribution from "../components/MapAttribution.vue";
+import { usePageRefresh } from "../composables/page-refresh";
 import {
   decodeTrack,
   type TrackItem,
@@ -113,6 +114,10 @@ async function load(more = false) {
     if (controller === request) loading.value = false;
   }
 }
+usePageRefresh(
+  () => load(),
+  () => loading.value,
+);
 onMounted(() => load());
 onBeforeUnmount(() => {
   controller?.abort();
@@ -125,7 +130,9 @@ onBeforeUnmount(() => {
       <span class="eyebrow">YOUR ROUTES</span>
       <h1>路线总览<span class="warm-dot">。</span></h1>
     </div>
-    <RouterLink class="button secondary" to="/activities">运动记录</RouterLink>
+    <RouterLink class="button secondary" to="/dashboard/activities"
+      >运动记录</RouterLink
+    >
   </div>
   <form class="filter-bar" @submit.prevent="load()">
     <input v-model="start" type="date" aria-label="路线开始日期" /><span>—</span
@@ -161,7 +168,7 @@ onBeforeUnmount(() => {
     <RouterLink
       v-if="!tracks.length && !loading"
       class="text-link"
-      to="/settings"
+      to="/dashboard/settings"
       >前往设置补全路线摘要</RouterLink
     >
   </section>

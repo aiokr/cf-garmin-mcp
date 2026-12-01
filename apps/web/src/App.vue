@@ -9,5 +9,5 @@ const route = useRoute();
   <MainLayout>
     <RouterView :key="route.fullPath" />
   </MainLayout>
-  <ToastViewport />
+  <ToastViewport :english="route.path === '/'" />
 </template>

@@ -70,6 +70,18 @@ export type ActivityHeatmap = {
   start: string;
   end: string;
   days: ActivityHeatmapDay[];
+  summary?: {
+    runningCount: number;
+    runningDistanceM: number | null;
+    averagePaceSecondsPerKm?: number | null;
+  };
+  runningRecords?: {
+    longestDistanceM: number | null;
+    fastestTimes?: Record<
+      "1k" | "5k" | "10k" | "half" | "marathon",
+      number | null
+    >;
+  };
 };
 export function activityHeatmapRange(year: number | null, today: string) {
   if (year !== null) return { start: `${year}-01-01`, end: `${year}-12-31` };
@@ -131,6 +143,68 @@ export type ActivitySummary = {
   synced_at: string;
   source: string;
 };
+export const privacyZoneSchema = z
+  .object({
+    id: z.uuid(),
+    name: z.string().trim().min(1).max(80),
+    latitude: z.number().min(-90).max(90),
+    longitude: z.number().min(-180).max(180),
+    radiusM: z.number().min(50).max(5000),
+  })
+  .strict();
+export const publicSettingsSchema = z
+  .object({
+    publicTitle: z.string().trim().min(1).max(60).default("Activity Log"),
+    publishPace: z.boolean(),
+    publishHeartRate: z.boolean(),
+    publishTracks: z.boolean(),
+    privacyZones: z
+      .array(privacyZoneSchema)
+      .max(20)
+      .refine(
+        (zones) => new Set(zones.map((zone) => zone.id)).size === zones.length,
+      ),
+  })
+  .strict();
+export type PrivacyZone = z.infer<typeof privacyZoneSchema>;
+export type PublicSettings = z.infer<typeof publicSettingsSchema>;
+export type RunningTotals = {
+  count: number;
+  durationSeconds: number | null;
+  distanceM: number | null;
+};
+export type PublicOverview = {
+  today: string;
+  totals: RunningTotals;
+  month: RunningTotals;
+  changes: {
+    count: number | null;
+    durationSeconds: number | null;
+    distanceM: number | null;
+  };
+  weeks: {
+    start: string;
+    active: boolean;
+    streak: number;
+    days: { date: string; sports: string[] }[];
+  }[];
+};
+export type PublicVisibility = Pick<
+  PublicSettings,
+  "publishPace" | "publishHeartRate"
+>;
+/** Anonymous homepage data; optional performance fields follow owner preferences. */
+export type PublicActivity = Pick<
+  ActivitySummary,
+  | "id"
+  | "name"
+  | "sport_type"
+  | "eventType"
+  | "local_date"
+  | "duration_s"
+  | "distance_m"
+> &
+  Partial<Pick<ActivitySummary, "avg_speed_mps" | "avg_hr">>;
 export type ApiResponse<T> = { data: T; requestId: string };
 export type ApiErrorBody = {
   error: { code: string; message: string };
