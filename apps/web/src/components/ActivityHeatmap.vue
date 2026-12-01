@@ -11,6 +11,7 @@ import {
 import type {
   ActivityHeatmap,
   ActivityHeatmapDay,
+  SportGroup,
 } from "../../../../packages/shared/src";
 import { activityHeatmapRange } from "../../../../packages/shared/src";
 import { api, ApiError } from "../api";
@@ -27,6 +28,7 @@ const props = withDefaults(
     refreshKey: number;
     endpoint?: string;
     sport?: string;
+    sportGroup?: SportGroup;
     selectedDate?: string;
     showSummary?: boolean;
     locale?: "zh" | "en";
@@ -61,6 +63,27 @@ const calendar = computed(() =>
     : { cells: [], weekCount: 54 },
 );
 const today = computed(() => data.value?.today || props.today);
+const hasRaces = computed(() =>
+  calendar.value.cells.some(
+    (day) => day && day.date <= today.value && day.raceCount > 0,
+  ),
+);
+const sportLegends = computed(() => {
+  const present = new Set(
+    calendar.value.cells
+      .filter((day) => day && day.count > 0 && day.date <= today.value)
+      .flatMap(
+        (day) => day?.sportCategories ?? [day?.sportCategory || "other"],
+      ),
+  );
+  const categories = [
+    { value: "running", label: text("Running", "跑步") },
+    { value: "swimming", label: text("Swimming", "游泳") },
+    { value: "strength", label: text("Strength training", "力量训练") },
+    { value: "other", label: text("Other activities", "其他运动") },
+  ] as const;
+  return categories.filter((category) => present.has(category.value));
+});
 const totalCount = computed(
   () => data.value?.days.reduce((sum, day) => sum + day.count, 0) || 0,
 );
@@ -96,6 +119,7 @@ async function load() {
     const query = new URLSearchParams();
     if (year.value !== null) query.set("year", String(year.value));
     if (props.sport) query.set("sport", props.sport);
+    if (props.sportGroup) query.set("sportGroup", props.sportGroup);
     const result = await api<ActivityHeatmap>(`${props.endpoint}?${query}`);
     if (id !== requestId) return;
     data.value = result;
@@ -140,9 +164,19 @@ function moveFocus(event: KeyboardEvent, index: number) {
   const grid = (event.currentTarget as HTMLElement).parentElement;
   grid?.querySelector<HTMLButtonElement>(`[data-date="${next.date}"]`)?.focus();
 }
-watch(() => [year.value, props.refreshKey, props.today, props.sport], load, {
-  immediate: true,
-});
+watch(
+  () => [
+    year.value,
+    props.refreshKey,
+    props.today,
+    props.sport,
+    props.sportGroup,
+  ],
+  load,
+  {
+    immediate: true,
+  },
+);
 </script>
 <template>
   <section
@@ -176,6 +210,16 @@ watch(() => [year.value, props.refreshKey, props.today, props.sport], load, {
           >{{ item }}</Button
         >
       </div>
+      <select
+        v-model="year"
+        class="heatmap-year-select"
+        :aria-label="text('Heatmap year', '热力图年份')"
+      >
+        <option :value="null">{{ text("Past year", "近一年") }}</option>
+        <option v-for="item in years" :key="item" :value="item">
+          {{ item }}
+        </option>
+      </select>
     </div>
     <p v-if="loading" class="heatmap-message" role="status">
       {{ text("Loading activities…", "读取运动记录…") }}
@@ -264,6 +308,7 @@ watch(() => [year.value, props.refreshKey, props.today, props.sport], load, {
                   class="heatmap-cell"
                   :data-date="day.date"
                   :data-level="activityLevel(day)"
+                  :data-sport="day.sportCategory || 'other'"
                   :data-race="day.raceCount > 0"
                   :data-future="day.date > today"
                   :data-selected="day.date === selectedDate"
@@ -300,8 +345,20 @@ watch(() => [year.value, props.refreshKey, props.today, props.sport], load, {
         class="heatmap-footer"
         :style="{ '--heatmap-grid-width': `${calendar.weekCount * 14 - 3}px` }"
       >
-        <div class="heatmap-race-legend">
-          <i aria-hidden="true" />{{ text("Race", "比赛") }}
+        <div class="heatmap-legends">
+          <div v-if="hasRaces" class="heatmap-race-legend">
+            <i aria-hidden="true" />{{ text("Race", "比赛") }}
+          </div>
+          <div
+            v-for="category in sportLegends"
+            :key="category.value"
+            class="heatmap-sport-legend"
+          >
+            <i
+              aria-hidden="true"
+              :style="{ background: `var(--heatmap-${category.value}-2)` }"
+            />{{ category.label }}
+          </div>
         </div>
         <slot name="legend-end" />
       </div>
@@ -333,6 +390,9 @@ watch(() => [year.value, props.refreshKey, props.today, props.sport], load, {
   margin-left: auto;
   overflow-x: auto;
   scrollbar-width: none;
+}
+.heatmap-year-select {
+  display: none;
 }
 .heatmap-years::-webkit-scrollbar,
 .heatmap-plot::-webkit-scrollbar {
@@ -386,12 +446,19 @@ watch(() => [year.value, props.refreshKey, props.today, props.sport], load, {
 }
 .heatmap-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
   margin: 16px 24px 8px;
 }
-.heatmap-race-legend {
+.heatmap-legends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.heatmap-race-legend,
+.heatmap-sport-legend {
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -400,7 +467,8 @@ watch(() => [year.value, props.refreshKey, props.today, props.sport], load, {
   font-size: 10px;
   line-height: 12px;
 }
-.heatmap-race-legend i {
+.heatmap-race-legend i,
+.heatmap-sport-legend i {
   width: 11px;
   height: 11px;
   border-radius: 1px;
@@ -417,6 +485,10 @@ watch(() => [year.value, props.refreshKey, props.today, props.sport], load, {
   gap: 3px;
 }
 .heatmap-cell {
+  --heatmap-1: var(--heatmap-other-1);
+  --heatmap-2: var(--heatmap-other-2);
+  --heatmap-3: var(--heatmap-other-3);
+  --heatmap-4: var(--heatmap-other-4);
   display: block;
   width: 11px;
   height: 11px;
@@ -425,6 +497,24 @@ watch(() => [year.value, props.refreshKey, props.today, props.sport], load, {
   border: 0;
   border-radius: 1px;
   background: var(--background-2);
+}
+.heatmap-cell[data-sport="running"] {
+  --heatmap-1: var(--heatmap-running-1);
+  --heatmap-2: var(--heatmap-running-2);
+  --heatmap-3: var(--heatmap-running-3);
+  --heatmap-4: var(--heatmap-running-4);
+}
+.heatmap-cell[data-sport="swimming"] {
+  --heatmap-1: var(--heatmap-swimming-1);
+  --heatmap-2: var(--heatmap-swimming-2);
+  --heatmap-3: var(--heatmap-swimming-3);
+  --heatmap-4: var(--heatmap-swimming-4);
+}
+.heatmap-cell[data-sport="strength"] {
+  --heatmap-1: var(--heatmap-strength-1);
+  --heatmap-2: var(--heatmap-strength-2);
+  --heatmap-3: var(--heatmap-strength-3);
+  --heatmap-4: var(--heatmap-strength-4);
 }
 .heatmap-cell[data-level="1"] {
   background: var(--heatmap-1);
@@ -481,5 +571,19 @@ watch(() => [year.value, props.refreshKey, props.today, props.sport], load, {
   padding: 24px;
   color: var(--text-2);
   font-size: 12px;
+}
+@media (max-width: 600px) {
+  .heatmap-years {
+    display: none;
+  }
+  .heatmap-year-select {
+    display: block;
+    flex-shrink: 0;
+    width: 96px;
+    height: 32px;
+    margin-left: auto;
+    padding: 0 8px;
+    font-size: 11px;
+  }
 }
 </style>

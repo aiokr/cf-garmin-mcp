@@ -27,10 +27,22 @@
   --accent-cold-600: #372e8a;
   --accent-cold-700: #2b246b;
   --accent-cold-800: #1f194d;
-  --heatmap-1: var(--primary-100);
-  --heatmap-2: var(--primary-300);
-  --heatmap-3: var(--primary-500);
-  --heatmap-4: var(--primary-700);
+  --heatmap-running-1: var(--accent-cold-100);
+  --heatmap-running-2: var(--accent-cold-300);
+  --heatmap-running-3: var(--accent-cold-500);
+  --heatmap-running-4: var(--accent-cold-700);
+  --heatmap-swimming-1: var(--primary-100);
+  --heatmap-swimming-2: var(--primary-300);
+  --heatmap-swimming-3: var(--primary-500);
+  --heatmap-swimming-4: var(--primary-700);
+  --heatmap-strength-1: color-mix(in srgb, var(--danger) 25%, var(--danger-bg));
+  --heatmap-strength-2: color-mix(in srgb, var(--danger) 60%, var(--danger-bg));
+  --heatmap-strength-3: var(--danger);
+  --heatmap-strength-4: var(--danger-text);
+  --heatmap-other-1: color-mix(in srgb, var(--success) 25%, var(--success-bg));
+  --heatmap-other-2: color-mix(in srgb, var(--success) 60%, var(--success-bg));
+  --heatmap-other-3: var(--success);
+  --heatmap-other-4: var(--success-text);
   --primary: var(--primary-300);
   --accent-warm: var(--accent-warm-300);
   --accent-cold: var(--accent-cold-300);
@@ -69,10 +81,30 @@
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --heatmap-1: var(--accent-cold-700);
-  --heatmap-2: var(--accent-cold-500);
-  --heatmap-3: var(--accent-cold-300);
-  --heatmap-4: var(--accent-cold-100);
+  --heatmap-running-1: var(--accent-cold-700);
+  --heatmap-running-2: var(--accent-cold-500);
+  --heatmap-running-3: var(--accent-cold-300);
+  --heatmap-running-4: var(--accent-cold-100);
+  --heatmap-swimming-1: var(--primary-700);
+  --heatmap-swimming-2: var(--primary-500);
+  --heatmap-swimming-3: var(--primary-300);
+  --heatmap-swimming-4: var(--primary-100);
+  --heatmap-strength-1: color-mix(
+    in srgb,
+    var(--danger) 35%,
+    var(--neutral-900)
+  );
+  --heatmap-strength-2: color-mix(
+    in srgb,
+    var(--danger) 65%,
+    var(--neutral-900)
+  );
+  --heatmap-strength-3: var(--danger);
+  --heatmap-strength-4: color-mix(in srgb, var(--danger) 45%, white);
+  --heatmap-other-1: color-mix(in srgb, var(--success) 35%, var(--neutral-900));
+  --heatmap-other-2: color-mix(in srgb, var(--success) 65%, var(--neutral-900));
+  --heatmap-other-3: var(--success);
+  --heatmap-other-4: color-mix(in srgb, var(--success) 45%, white);
   --background-1: var(--neutral-900);
   --background-2: var(--neutral-800);
   --text-1: var(--neutral-100);

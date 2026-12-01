@@ -31,6 +31,14 @@ watch(
 );
 const router = useRouter();
 const session = useSession();
+watch(
+  () => route.path,
+  (path) => {
+    if (path === "/" && !session.ready)
+      void session.refresh().catch(() => undefined);
+  },
+  { immediate: true },
+);
 const connections = useConnections();
 const toasts = useToasts();
 const pageRefresh = providePageRefresh();
@@ -199,14 +207,23 @@ async function logout() {
   <main v-else id="main" tabindex="-1">
     <div v-if="route.path === '/'" class="public-toolbar">
       <span class="brand">{{ publicTitle }}</span>
-      <button
-        class="icon-button"
-        type="button"
-        :aria-label="dark ? 'Switch to light theme' : 'Switch to dark theme'"
-        @click="toggleTheme"
-      >
-        <Icon :name="dark ? 'sun' : 'moon'" :size="18" />
-      </button>
+      <div class="public-toolbar-actions">
+        <RouterLink
+          v-if="session.owner"
+          class="icon-button public-dashboard-link"
+          to="/dashboard"
+        >
+          Dashboard
+        </RouterLink>
+        <button
+          class="icon-button"
+          type="button"
+          :aria-label="dark ? 'Switch to light theme' : 'Switch to dark theme'"
+          @click="toggleTheme"
+        >
+          <Icon :name="dark ? 'sun' : 'moon'" :size="18" />
+        </button>
+      </div>
     </div>
     <slot />
   </main>
@@ -219,6 +236,17 @@ async function logout() {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+.public-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.public-dashboard-link {
+  width: auto;
+  padding: 0 12px;
+  font-size: 11px;
+  font-weight: 550;
 }
 @media (max-width: 600px) {
   .public-toolbar {

@@ -11,7 +11,11 @@ import { activityHeatmapRange } from "../../../../packages/shared/src";
 import type {
   ActivityHeatmap,
   ActivityHeatmapDay,
+  SportGroup,
+  HeatmapSportCategory,
 } from "../../../../packages/shared/src";
+
+import { heatmapSportCategory, sportGroupClause } from "./sport-groups";
 
 export const dateSchema = z
   .string()
@@ -59,26 +63,38 @@ export async function activityHeatmap(
   year: number | null = null,
   today = dateInZone(APP_TIMEZONE),
   sport: string | null = null,
+  sportGroup: SportGroup | null = null,
 ): Promise<ActivityHeatmap> {
   const range = activityHeatmapRange(year, today);
   const queryEnd = range.end < today ? range.end : today;
   const [days, years] = await Promise.all([
     env.DB.prepare(
-      `SELECT a.local_date AS date, COUNT(*) AS count,
+      `WITH daily_sports AS (
+       SELECT a.local_date AS date, ${heatmapSportCategory} AS sportCategory, COUNT(*) AS count,
         SUM(a.distance_m) AS distanceM, SUM(a.duration_s) AS durationSeconds,
         SUM(CASE WHEN lower(a.eventType)='race' THEN 1 ELSE 0 END) AS raceCount
        FROM activities a JOIN provider_connections c ON c.id=a.connection_id
        WHERE c.user_id=? AND a.local_date BETWEEN ? AND ?
-         AND (? IS NULL OR a.sport_type=?)
-       GROUP BY a.local_date ORDER BY a.local_date`,
+         AND (? IS NULL OR a.sport_type=?) AND ${sportGroupClause(sportGroup)}
+       GROUP BY a.local_date, ${heatmapSportCategory}
+       ), ranked AS (
+         SELECT *, ROW_NUMBER() OVER (
+           PARTITION BY date ORDER BY COALESCE(durationSeconds,0) DESC, count DESC, sportCategory
+         ) AS sportRank FROM daily_sports
+       )
+       SELECT date, SUM(count) AS count, SUM(distanceM) AS distanceM,
+         SUM(durationSeconds) AS durationSeconds, SUM(raceCount) AS raceCount,
+         MAX(CASE WHEN sportRank=1 THEN sportCategory END) AS sportCategory,
+         json_group_array(sportCategory) AS sportCategoriesJson
+       FROM ranked GROUP BY date ORDER BY date`,
     )
       .bind(userId, range.start, queryEnd, sport, sport)
-      .all<ActivityHeatmapDay>(),
+      .all<ActivityHeatmapDay & { sportCategoriesJson: string }>(),
     env.DB.prepare(
       `SELECT DISTINCT CAST(substr(a.local_date,1,4) AS INTEGER) AS year
        FROM activities a JOIN provider_connections c ON c.id=a.connection_id
        WHERE c.user_id=? AND a.local_date>= '1970-01-01' AND a.local_date<=?
-         AND (? IS NULL OR a.sport_type=?)`,
+         AND (? IS NULL OR a.sport_type=?) AND ${sportGroupClause(sportGroup)}`,
     )
       .bind(userId, today, sport, sport)
       .all<{ year: number }>(),
@@ -94,7 +110,12 @@ export async function activityHeatmap(
         ...years.results.map((row) => row.year),
       ]),
     ].sort((a, b) => b - a),
-    days: days.results,
+    days: days.results.map(({ sportCategoriesJson, ...day }) => ({
+      ...day,
+      sportCategories: JSON.parse(
+        sportCategoriesJson,
+      ) as HeatmapSportCategory[],
+    })),
   };
 }
 export async function activityPage(

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   Activity,
+  House,
   LayoutGrid,
   ChartNoAxesCombined,
   Heart,
@@ -42,6 +43,7 @@ import type { Component } from "vue";
 withDefaults(defineProps<{ name: string; size?: number }>(), { size: 20 });
 const icons: Record<string, Component> = {
   pulse: Activity,
+  home: House,
   grid: LayoutGrid,
   activity: ChartNoAxesCombined,
   heart: Heart,

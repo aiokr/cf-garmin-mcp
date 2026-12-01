@@ -39,6 +39,13 @@ function isActive(path: string) {
     >
       <Icon :name="item.icon" :size="18" /><span>{{ item.title }}</span>
     </RouterLink>
+    <RouterLink
+      to="/"
+      class="nav-link sidebar-home-link"
+      @click="emit('navigate')"
+    >
+      <Icon name="home" :size="18" /><span>前往首页</span>
+    </RouterLink>
   </nav>
   <div class="sidebar-bottom">
     <div class="owner-card">
@@ -51,3 +58,8 @@ function isActive(path: string) {
     </div>
   </div>
 </template>
+<style scoped>
+.sidebar-home-link {
+  margin-top: auto;
+}
+</style>

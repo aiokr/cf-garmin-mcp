@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Env } from "../env";
+import { SPORT_GROUPS } from "../../../../packages/shared/src";
+import { sportGroupClause } from "../services/sport-groups";
 import type { PublicActivity } from "../../../../packages/shared/src";
 import { APP_TIMEZONE } from "../config";
 import {
@@ -23,6 +25,7 @@ const PAGE_SIZE = 16;
 const filters = z.object({
   year: z.coerce.number().int().min(1970).max(9999).optional(),
   sport: z.string().min(1).max(60).optional(),
+  sportGroup: z.enum(SPORT_GROUPS).optional(),
 });
 const pageQuery = filters
   .omit({ year: true })
@@ -46,16 +49,19 @@ publicRoutes.get("/appearance", async (c) => {
     requestId: c.get("requestId"),
   });
 });
-publicRoutes.get("/overview", async (c) =>
-  c.json({
+publicRoutes.get("/overview", async (c) => {
+  const parsed = filters.safeParse(c.req.query());
+  if (!parsed.success) throw new ServiceError("INVALID_INPUT");
+  return c.json({
     data: await publicOverview(
       c.env,
       (await ownerId(c.env)) ?? "",
       dateInZone(APP_TIMEZONE),
+      parsed.data.sportGroup ?? null,
     ),
     requestId: c.get("requestId"),
-  }),
-);
+  });
+});
 publicRoutes.get("/heatmap", async (c) => {
   const parsed = filters.safeParse(c.req.query());
   if (!parsed.success) throw new ServiceError("INVALID_INPUT");
@@ -68,6 +74,7 @@ publicRoutes.get("/heatmap", async (c) => {
     parsed.data.year ?? null,
     today,
     parsed.data.sport ?? null,
+    parsed.data.sportGroup ?? null,
   );
   const settings = await publicSettings(c.env, id ?? "");
   const running = await c.env.DB.prepare(
@@ -76,7 +83,8 @@ publicRoutes.get("/heatmap", async (c) => {
       SUM(CASE WHEN a.distance_m>0 AND a.duration_s>0 THEN a.duration_s END) AS validDurationS
      FROM activities a JOIN provider_connections c ON c.id=a.connection_id
      WHERE c.user_id=? AND a.local_date BETWEEN ? AND ?
-       AND instr(lower(a.sport_type),'running')>0 AND (? IS NULL OR a.sport_type=?)`,
+       AND instr(lower(a.sport_type),'running')>0 AND (? IS NULL OR a.sport_type=?)
+       AND ${sportGroupClause(parsed.data.sportGroup ?? null)}`,
   )
     .bind(
       id ?? "",
@@ -150,10 +158,11 @@ publicRoutes.get("/heatmap", async (c) => {
       .first<{ distance: number | null }>();
     longestDistanceM = longest?.distance ?? null;
   }
-  data.runningRecords = {
-    longestDistanceM,
-    ...(settings.publishPace ? { fastestTimes } : {}),
-  };
+  if (!parsed.data.sportGroup || parsed.data.sportGroup === "running")
+    data.runningRecords = {
+      longestDistanceM,
+      ...(settings.publishPace ? { fastestTimes } : {}),
+    };
   return c.json({ data, requestId: c.get("requestId") });
 });
 
@@ -171,7 +180,11 @@ publicRoutes.get("/activities", async (c) => {
   const query = parsed.data;
   const id = await ownerId(c.env);
   const today = dateInZone(APP_TIMEZONE);
-  const clauses = ["c.user_id=?", "a.local_date<=?"];
+  const clauses = [
+    "c.user_id=?",
+    "a.local_date<=?",
+    sportGroupClause(query.sportGroup ?? null),
+  ];
   const settings = await publicSettings(c.env, id ?? "");
   const visibility = {
     publishPace: settings.publishPace,
@@ -192,6 +205,7 @@ publicRoutes.get("/activities", async (c) => {
     query.start ?? "",
     query.end ?? "",
     query.sport ?? "",
+    ...(query.sportGroup ? [query.sportGroup] : []),
   ]);
   const countQuery = c.env.DB.prepare(
     `SELECT COUNT(*) AS total FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE ${clauses.join(" AND ")}`,

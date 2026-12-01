@@ -2,7 +2,9 @@ import type { Env } from "../env";
 import type {
   PublicOverview,
   RunningTotals,
+  SportGroup,
 } from "../../../../packages/shared/src";
+import { sportGroupClause } from "./sport-groups";
 const DAY = 86400000;
 const date = (time: number) => new Date(time).toISOString().slice(0, 10);
 export function weekStart(value: string) {
@@ -21,10 +23,11 @@ export async function activityWeekStreaks(
   env: Env,
   userId: string,
   today: string,
+  sportGroup: SportGroup | null = null,
 ) {
   const activeWeeks = await env.DB.prepare(
     `SELECT DISTINCT date(a.local_date,'-' || ((CAST(strftime('%w',a.local_date) AS INTEGER)+6)%7) || ' days') AS start
-    FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE c.user_id=? AND a.local_date<=? ORDER BY start`,
+    FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE c.user_id=? AND a.local_date<=? AND ${sportGroupClause(sportGroup)} ORDER BY start`,
   )
     .bind(userId, today)
     .all<{ start: string }>();
@@ -43,6 +46,7 @@ export async function publicOverview(
   env: Env,
   userId: string,
   today: string,
+  sportGroup: SportGroup | null = null,
 ): Promise<PublicOverview> {
   const monthStart = today.slice(0, 7) + "-01";
   const previousStart = new Date(monthStart + "T00:00:00Z");
@@ -53,7 +57,7 @@ export async function publicOverview(
     const row = await env.DB.prepare(
       `SELECT COUNT(*) AS count,SUM(a.duration_s) AS durationSeconds,SUM(a.distance_m) AS distanceM
       FROM activities a JOIN provider_connections c ON c.id=a.connection_id
-      WHERE c.user_id=? AND a.local_date>=? AND a.local_date<=? AND instr(lower(a.sport_type),'running')>0`,
+      WHERE c.user_id=? AND a.local_date>=? AND a.local_date<=? AND ${sportGroupClause(sportGroup ?? "running")}`,
     )
       .bind(userId, start, end)
       .first<RunningTotals>();
@@ -69,11 +73,11 @@ export async function publicOverview(
     env.DB.prepare(
       `SELECT a.local_date AS date,a.sport_type AS sport,SUM(a.duration_s) AS duration FROM activities a
       JOIN provider_connections c ON c.id=a.connection_id WHERE c.user_id=? AND a.local_date BETWEEN ? AND ?
-      GROUP BY a.local_date,a.sport_type ORDER BY a.local_date,duration DESC,a.sport_type`,
+      AND ${sportGroupClause(sportGroup)} GROUP BY a.local_date,a.sport_type ORDER BY a.local_date,duration DESC,a.sport_type`,
     )
       .bind(userId, calendarStart, today)
       .all<{ date: string; sport: string }>(),
-    activityWeekStreaks(env, userId, today),
+    activityWeekStreaks(env, userId, today, sportGroup),
   ]);
   const byDay = new Map<string, string[]>();
   for (const row of days.results)

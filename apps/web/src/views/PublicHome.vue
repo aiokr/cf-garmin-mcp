@@ -1,11 +1,19 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, computed, nextTick } from "vue";
+import {
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  computed,
+  nextTick,
+  watch,
+} from "vue";
 import { Button } from "base-ui-vue";
 import type {
   PublicActivity,
   PublicVisibility,
   ActivityHeatmap as HeatmapData,
   PublicOverview,
+  SportGroup,
 } from "../../../../packages/shared/src";
 import { api } from "../api";
 import ActivityHeatmap from "../components/ActivityHeatmap.vue";
@@ -18,6 +26,18 @@ import {
   sportEmoji,
 } from "../lib/format";
 
+const sportGroups = [
+  { value: "all", label: "All", title: "activities" },
+  { value: "running", label: "Running", title: "running" },
+  { value: "swimming", label: "Swimming", title: "swimming" },
+  { value: "hiking", label: "Hiking", title: "hiking" },
+  { value: "cycling", label: "Cycling", title: "cycling" },
+  { value: "other", label: "Other", title: "other activities" },
+] as const;
+const sportGroup = ref<SportGroup>("running");
+const sportTitle = computed(
+  () => sportGroups.find((group) => group.value === sportGroup.value)!.title,
+);
 const today = new Date().toLocaleDateString("en-CA", {
   timeZone: "Asia/Shanghai",
 });
@@ -54,13 +74,20 @@ function statValue(
 function changeLabel(value: number | null | undefined) {
   return value == null ? "—" : `${value > 0 ? "+" : ""}${numeric(value, 1)}%`;
 }
+let overviewRequestId = 0;
 async function loadOverview() {
+  const id = ++overviewRequestId;
+  overview.value = null;
   overviewError.value = "";
   try {
-    overview.value = await api<PublicOverview>("/api/public/overview");
+    const result = await api<PublicOverview>(
+      `/api/public/overview?sportGroup=${sportGroup.value}`,
+    );
+    if (id === overviewRequestId) overview.value = result;
   } catch {
+    if (id !== overviewRequestId) return;
     overviewError.value =
-      "Unable to load running statistics. Please try again.";
+      "Unable to load activity statistics. Please try again.";
   }
 }
 const bestDistances = [
@@ -117,6 +144,7 @@ async function load(targetPage = page.value) {
   error.value = "";
   requestedPage.value = targetPage;
   const query = new URLSearchParams();
+  query.set("sportGroup", sportGroup.value);
   if (pageCursor) query.set("cursor", pageCursor);
   try {
     const data = await api<{
@@ -167,6 +195,16 @@ onMounted(() => {
   void load();
   void loadOverview();
 });
+watch(sportGroup, () => {
+  cursor.value = null;
+  page.value = 0;
+  totalPages.value = 0;
+  pageCursors.value = [null];
+  items.value = [];
+  heatmapData.value = null;
+  void load(0);
+  void loadOverview();
+});
 onBeforeUnmount(() => controller?.abort());
 </script>
 
@@ -176,12 +214,28 @@ onBeforeUnmount(() => controller?.abort());
     :style="{ '--record-columns': columns }"
     :class="{ 'has-heart-rate': visibility.publishHeartRate }"
   >
+    <div
+      class="public-sport-filter"
+      role="group"
+      aria-label="Activity type filter"
+    >
+      <Button
+        v-for="group in sportGroups"
+        :key="group.value"
+        type="button"
+        class="sport-filter-button"
+        :aria-pressed="sportGroup === group.value"
+        @click="sportGroup = group.value"
+        >{{ group.label }}</Button
+      >
+    </div>
     <section
       class="panel public-stats"
-      aria-label="Running statistics and personal records"
+      :class="{ 'without-records': sportGroup !== 'running' }"
+      aria-label="Activity statistics and personal records"
     >
       <article class="stat-card">
-        <h2>All-time running</h2>
+        <h2>All-time {{ sportTitle }}</h2>
         <dl>
           <div v-for="field in statFields" :key="field.key">
             <dt>{{ field.label }}</dt>
@@ -214,7 +268,7 @@ onBeforeUnmount(() => controller?.abort());
           </div>
         </dl>
       </article>
-      <article class="records-card">
+      <article v-if="sportGroup === 'running'" class="records-card">
         <h2>Personal bests</h2>
         <dl>
           <template
@@ -258,6 +312,7 @@ onBeforeUnmount(() => controller?.abort());
       :today="today"
       :refresh-key="0"
       endpoint="/api/public/heatmap"
+      :sport-group="sportGroup"
       locale="en"
       :show-summary="false"
       @data-change="heatmapData = $event"
@@ -370,7 +425,34 @@ onBeforeUnmount(() => controller?.abort());
 .public-home {
   max-width: 960px;
   margin: 0 auto;
-  padding: 28px 28px 64px;
+  padding: 0 28px 64px;
+}
+.public-sport-filter {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-bottom: 24px;
+}
+.sport-filter-button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: 11px;
+  background: transparent;
+}
+.sport-filter-button:hover {
+  background: var(--list-hover);
+}
+.sport-filter-button[aria-pressed="true"] {
+  border-color: var(--border-1);
+  background: var(--input);
+  color: var(--text-1);
+}
+.public-stats.without-records {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .public-heatmap {
   position: relative;
@@ -508,6 +590,7 @@ onBeforeUnmount(() => controller?.abort());
   text-align: right;
 }
 .public-streak {
+  margin-left: auto;
   color: var(--text-2);
   font-size: 10px;
   line-height: 12px;
@@ -525,7 +608,8 @@ onBeforeUnmount(() => controller?.abort());
   }
 }
 @media (max-width: 600px) {
-  .public-stats {
+  .public-stats,
+  .public-stats.without-records {
     grid-template-columns: minmax(0, 1fr);
   }
   .public-stats > article + article::before {
@@ -563,6 +647,18 @@ onBeforeUnmount(() => controller?.abort());
 }
 .public-list-heading h2 {
   scroll-margin-top: 80px;
+}
+@media (max-width: 600px) {
+  .public-heatmap :deep(.heatmap-heading) {
+    padding-right: 15px;
+  }
+  .public-heatmap :deep(.heatmap-plot) {
+    margin-right: 24px;
+  }
+  .public-heatmap :deep(.heatmap-footer) {
+    max-width: calc(100% - 48px);
+    margin-right: 24px;
+  }
 }
 .public-pagination {
   display: grid;
@@ -680,7 +776,7 @@ onBeforeUnmount(() => controller?.abort());
 }
 @media (max-width: 600px) {
   .public-home {
-    padding: 20px 20px 40px;
+    padding: 0 20px 40px;
   }
   .public-record-labels {
     display: none;

@@ -56,12 +56,16 @@ export type ProviderStatus = {
   status: "not_connected" | "configuration_error";
   code: string | null;
 };
+export type HeatmapSportCategory =
+  "running" | "swimming" | "strength" | "other";
 export type ActivityHeatmapDay = {
   date: string;
   count: number;
   raceCount: number;
   distanceM: number | null;
   durationSeconds: number | null;
+  sportCategory?: HeatmapSportCategory;
+  sportCategories?: HeatmapSportCategory[];
 };
 export type ActivityHeatmap = {
   year: number | null;
@@ -173,6 +177,15 @@ export type RunningTotals = {
   durationSeconds: number | null;
   distanceM: number | null;
 };
+export const SPORT_GROUPS = [
+  "all",
+  "running",
+  "swimming",
+  "hiking",
+  "cycling",
+  "other",
+] as const;
+export type SportGroup = (typeof SPORT_GROUPS)[number];
 export type PublicOverview = {
   today: string;
   totals: RunningTotals;
