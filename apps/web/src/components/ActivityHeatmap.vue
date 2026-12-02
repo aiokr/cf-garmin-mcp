@@ -254,9 +254,15 @@ watch(() => [year.value, props.refreshKey, props.today, props.endpoint], load, {
     :aria-busy="loading || revealing"
   >
     <div class="panel-heading heatmap-heading">
-      <h2 id="activity-heatmap-title">
-        {{ text("HEATMAP", "运动热力图") }}
-      </h2>
+      <slot
+        name="heading"
+        id="activity-heatmap-title"
+        :title="text('HEATMAP', '运动热力图')"
+      >
+        <h2 id="activity-heatmap-title" class="heatmap-title">
+          {{ text("HEATMAP", "运动热力图") }}
+        </h2>
+      </slot>
       <div
         class="heatmap-years"
         role="group"
@@ -469,7 +475,7 @@ watch(() => [year.value, props.refreshKey, props.today, props.endpoint], load, {
   min-height: 244px;
   overflow: hidden;
 }
-.activity-heatmap h2 {
+.heatmap-title {
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;

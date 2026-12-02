@@ -180,7 +180,12 @@ async function logout() {
       @keydown.esc.stop.prevent="closeSidebar"
       @keydown.tab="trapFocus"
     >
-      <Sidebar :owner="session.owner" @navigate="onNavigate" @logout="logout" />
+      <Sidebar
+        :owner="session.owner"
+        @navigate="onNavigate"
+        @logout="logout"
+        @close="closeSidebar"
+      />
     </aside>
     <div
       v-if="drawerOpen"

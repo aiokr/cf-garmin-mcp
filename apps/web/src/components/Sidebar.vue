@@ -5,7 +5,7 @@ import type { Owner } from "../../../../packages/shared/src";
 import Icon from "./Icon.vue";
 
 defineProps<{ owner: Owner }>();
-const emit = defineEmits<{ navigate: []; logout: [] }>();
+const emit = defineEmits<{ navigate: []; logout: []; close: [] }>();
 const route = useRoute();
 const navigation = [
   { path: "/dashboard", title: "总览", icon: "grid" },
@@ -26,6 +26,14 @@ function isActive(path: string) {
     <RouterLink to="/dashboard" class="brand" @click="emit('navigate')">
       CF-Garmin-MCP
     </RouterLink>
+    <Button
+      type="button"
+      class="icon-button sidebar-close mobile-only"
+      aria-label="关闭导航"
+      @click="emit('close')"
+    >
+      <Icon name="close" :size="20" />
+    </Button>
   </div>
   <nav class="sidebar-nav" aria-label="主导航">
     <RouterLink

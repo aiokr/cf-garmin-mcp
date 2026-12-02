@@ -12,7 +12,7 @@ import {
 } from "../../../../packages/shared/src";
 import { publicTrackSegments } from "./public-settings";
 
-export const THUMBNAIL_VERSION = 5;
+export const THUMBNAIL_VERSION = 6;
 export const THUMBNAIL_CACHE_CONTROL = "private, max-age=2419200";
 const TAU = Math.PI * 2;
 const fmt = (n: number) => n.toFixed(2);
@@ -211,14 +211,14 @@ export function generateActivityThumbnail(
   duration: number | null,
   settings?: PublicSettings,
 ) {
-  const track = generateTrack(parsed);
-  if (track.status === "ready") {
-    const segments = settings
-      ? publicTrackSegments(decodeTrack(track.segments!), settings)
-      : decodeTrack(track.segments!);
-    return segments.length
-      ? routeThumbnail(segments, sport)
-      : emptyThumbnail(sport);
+  if (!settings || settings.publishTracks) {
+    const track = generateTrack(parsed);
+    if (track.status === "ready") {
+      const segments = settings
+        ? publicTrackSegments(decodeTrack(track.segments!), settings)
+        : decodeTrack(track.segments!);
+      if (segments.length) return routeThumbnail(segments, sport);
+    }
   }
   return !settings || settings.publishHeartRate
     ? heartRateThumbnail(parsed, sport, start, duration)

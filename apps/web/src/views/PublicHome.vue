@@ -18,7 +18,7 @@ import { api } from "../api";
 import ActivityHeatmap from "../components/ActivityHeatmap.vue";
 import AnimatedNumber from "../components/AnimatedNumber.vue";
 import ActivityThumbnail from "../components/ActivityThumbnail.vue";
-import { useSession } from "../stores/session";
+import PublicSectionHeading from "../components/PublicSectionHeading.vue";
 import Icon from "../components/Icon.vue";
 import { compactDuration, numeric } from "../lib/format";
 
@@ -57,7 +57,6 @@ const sportGroups = [
   },
 ] as const;
 const sportGroup = ref<SportGroup>("all");
-const session = useSession();
 const overviewAccent = computed(() =>
   sportGroup.value === "all"
     ? undefined
@@ -168,7 +167,7 @@ const currentYear = Number(today.slice(0, 4));
 const activityYear = ref(currentYear);
 const firstYear = ref(currentYear);
 const requestedYear = ref(currentYear);
-const listHeading = ref<HTMLElement | null>(null);
+const listHeading = ref<InstanceType<typeof PublicSectionHeading> | null>(null);
 const loading = ref(false);
 const error = ref("");
 let controller: AbortController | undefined;
@@ -197,8 +196,8 @@ async function load(targetYear = activityYear.value) {
     activityYear.value = targetYear;
     if (changedYear) {
       await nextTick();
-      listHeading.value?.focus({ preventScroll: true });
-      listHeading.value?.scrollIntoView({ block: "start" });
+      listHeading.value?.element?.focus({ preventScroll: true });
+      listHeading.value?.element?.scrollIntoView({ block: "start" });
     }
   } catch {
     if (!request.signal.aborted)
@@ -263,7 +262,7 @@ onBeforeUnmount(() => controller?.abort());
       aria-label="Activity statistics and personal records"
     >
       <article class="distance-overview" :aria-label="`All-time ${sportTitle}`">
-        <h2 class="distance-caption">{{ heroMetric.caption }}</h2>
+        <PublicSectionHeading>{{ heroMetric.caption }}</PublicSectionHeading>
         <div class="distance-hero">
           <div class="distance-total">
             <strong
@@ -342,7 +341,9 @@ onBeforeUnmount(() => controller?.abort());
       class="records-card"
       aria-labelledby="personal-bests-title"
     >
-      <h2 id="personal-bests-title">Personal bests</h2>
+      <PublicSectionHeading id="personal-bests-title"
+        >Personal bests</PublicSectionHeading
+      >
       <dl>
         <template v-for="distance in bestDistances" :key="distance.key"
           ><div>
@@ -386,6 +387,9 @@ onBeforeUnmount(() => controller?.abort());
       @data-change="heatmapData = $event"
       @loading-change="heatmapLoading = $event"
     >
+      <template #heading="{ id, title }">
+        <PublicSectionHeading :id="id">{{ title }}</PublicSectionHeading>
+      </template>
       <template #legend-end>
         <span class="public-streak"
           ><AnimatedNumber
@@ -402,21 +406,18 @@ onBeforeUnmount(() => controller?.abort());
       :aria-busy="loading"
     >
       <div class="public-list-heading">
-        <h2 id="public-activities-title" ref="listHeading" tabindex="-1">
+        <PublicSectionHeading
+          id="public-activities-title"
+          ref="listHeading"
+          tabindex="-1"
+        >
           Activities
-        </h2>
+        </PublicSectionHeading>
       </div>
       <div v-if="items.length" class="public-records">
         <ul>
           <li v-for="item in items" :key="item.id" class="public-record">
-            <div v-if="session.owner" class="public-track-preview">
-              <ActivityThumbnail
-                :id="item.id"
-                :name="item.name"
-                :revision="item.thumbnailRevision ?? item.local_date"
-              />
-            </div>
-            <div v-else class="public-track-preview">
+            <div class="public-track-preview">
               <ActivityThumbnail
                 v-if="item.thumbnailUrl"
                 :id="item.id"
@@ -486,54 +487,30 @@ onBeforeUnmount(() => controller?.abort());
   margin: 0 auto;
   padding: 0 28px 64px;
 }
-.distance-caption,
-.records-card h2,
-.public-list-heading h2,
-.public-heatmap :deep(.heatmap-heading h2) {
-  position: relative;
-  padding-left: 16px;
-}
-.distance-caption::before,
-.records-card h2::before,
-.public-list-heading h2::before,
-.public-heatmap :deep(.heatmap-heading h2)::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 6px;
-  height: 1lh;
-  background-color: var(--overview-accent, #74859f);
-  transform: skewX(-12deg);
-  transition: background-color 260ms ease;
-}
-@media (prefers-reduced-motion: reduce) {
-  .distance-caption::before,
-  .records-card h2::before,
-  .public-list-heading h2::before,
-  .public-heatmap :deep(.heatmap-heading h2)::before {
-    transition: none;
-  }
-}
 .public-sport-filter {
   width: 100%;
   overflow-x: auto;
   margin-bottom: 20px;
-  padding: 4px;
   scrollbar-width: none;
+}
+.public-sport-filter::-webkit-scrollbar {
+  display: none;
 }
 .sport-filter-options {
   display: flex;
   gap: 0;
   width: max-content;
   margin-left: auto;
+  /* Keep skewed edges and end spacing inside the scrollable content box. */
+  padding: 4px 6px;
 }
 .sport-filter-button {
   --filter-background: var(--heatmap-other-2);
   --filter-duration: 260ms;
   display: flex;
-  flex-shrink: 0;
+  flex: none;
   align-items: stretch;
+  width: max-content;
   min-width: 0;
   height: 32px;
   padding: 0;
@@ -541,11 +518,13 @@ onBeforeUnmount(() => controller?.abort());
   border-radius: 0;
   color: #fff;
   font-size: 11px;
+  appearance: none;
   background: var(--filter-background);
   transform: skewX(-12deg);
 }
 .sport-filter-content {
   display: flex;
+  flex: none;
   align-items: center;
   padding: 0 10px;
   background: transparent;
@@ -573,8 +552,10 @@ onBeforeUnmount(() => controller?.abort());
     opacity var(--filter-duration) ease;
 }
 .sport-filter-edge {
-  flex: 0 0 0;
-  transition: flex-basis var(--filter-duration) ease;
+  /* Explicit widths contribute to the button's intrinsic size in Safari. */
+  flex: none;
+  width: 0;
+  transition: width var(--filter-duration) ease;
 }
 .sport-filter-button + .sport-filter-button {
   margin-left: -1px;
@@ -608,10 +589,10 @@ onBeforeUnmount(() => controller?.abort());
   color: var(--text-1);
 }
 .sport-filter-button[aria-pressed="true"] .sport-filter-edge-start {
-  flex-basis: 8px;
+  width: 8px;
 }
 .sport-filter-button[aria-pressed="true"] .sport-filter-edge-end {
-  flex-basis: 22px;
+  width: 22px;
 }
 .sport-filter-button[aria-pressed="true"] .sport-filter-label {
   max-width: 110px;
@@ -853,29 +834,9 @@ onBeforeUnmount(() => controller?.abort());
   height: 54px;
   padding: 15px;
 }
-.public-list-heading h2,
-.public-heatmap :deep(.heatmap-heading h2) {
-  font-size: 16px;
-  line-height: 24px;
-  padding-top: 0;
-}
-.distance-caption,
-.records-card h2,
-.public-list-heading h2,
-.public-heatmap :deep(.heatmap-heading h2) {
-  color: var(--text-2);
-  font-size: clamp(11px, 1.8vw, 17px);
-  font-style: italic;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
 .public-heatmap :deep(.heatmap-heading) {
   height: 32px;
   padding: 4px 100px 4px 0;
-}
-.public-list-heading h2 {
-  scroll-margin-top: 80px;
 }
 @media (max-width: 600px) {
   .public-heatmap :deep(.heatmap-heading) {

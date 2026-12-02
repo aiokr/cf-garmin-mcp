@@ -226,6 +226,7 @@ html {
 }
 .sidebar-nav .nav-link {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 10px;
   min-height: 38px;
@@ -887,7 +888,47 @@ input:focus {
 }
 @media (max-width: 800px) {
   .sidebar {
-    width: min(var(--sidebar-width), calc(100vw - 48px));
+    width: min(280px, calc(100vw - 48px));
+    padding-inline: 16px;
+    background: var(--background-1);
+    border-radius: 0 16px 16px 0;
+    box-shadow: 8px 0 32px
+      color-mix(in srgb, var(--neutral-900) 12%, transparent);
+  }
+  .sidebar-top {
+    height: 72px;
+    justify-content: space-between;
+    margin-inline: -16px;
+    padding-inline: 20px 12px;
+  }
+  .sidebar-top .brand {
+    font-size: 15px;
+  }
+  .sidebar .sidebar-close {
+    border: 0;
+    background: transparent;
+  }
+  .sidebar-nav {
+    gap: 6px;
+    padding-block: 16px;
+  }
+  .sidebar-nav .nav-link {
+    min-height: 48px;
+    gap: 12px;
+    padding: 12px;
+    border-radius: 8px;
+    font-size: 14px;
+  }
+  .sidebar-nav .nav-link.active {
+    background: var(--primary-50);
+    color: var(--primary-600);
+  }
+  .sidebar .owner-card {
+    padding-top: 12px;
+  }
+  .sidebar .owner-card strong {
+    padding-left: 12px;
+    font-size: 13px;
   }
   .is-sidebar-open .main-column {
     width: 100%;
@@ -904,9 +945,6 @@ input:focus {
   .topbar .icon-button {
     width: 44px;
     height: 44px;
-  }
-  .sidebar-nav .nav-link {
-    min-height: 44px;
   }
   .sidebar-backdrop {
     position: fixed;
@@ -1001,17 +1039,6 @@ input:focus {
   }
 }
 
-@media (max-width: 800px) {
-  nav a {
-    flex: 1;
-    flex-direction: column;
-    justify-content: center;
-    white-space: nowrap;
-    gap: 4px;
-    padding: 8px 4px;
-    font-size: 11px;
-  }
-}
 .heading-actions,
 .row-actions {
   display: flex;

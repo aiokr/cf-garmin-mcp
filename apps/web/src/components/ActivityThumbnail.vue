@@ -22,7 +22,7 @@ watch(
       :key="`${id}:${revision}`"
       :src="
         src ??
-        `/api/v1/activities/${encodeURIComponent(id)}/thumbnail.svg?v=5-${encodeURIComponent(revision ?? '')}`
+        `/api/v1/activities/${encodeURIComponent(id)}/thumbnail.svg?v=6-${encodeURIComponent(revision ?? '')}`
       "
       :alt="name"
       width="256"
