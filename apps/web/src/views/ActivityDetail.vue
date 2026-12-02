@@ -26,7 +26,10 @@ const route = useRoute();
 const toasts = useToasts();
 const loading = ref(false);
 const activity = ref<
-  (ActivitySummary & { files: { id: string; status: string }[] }) | null
+  | (ActivitySummary & {
+      files: { id: string; status: string; format: string }[];
+    })
+  | null
 >(null);
 const details = ref<{
   samples: Record<string, unknown>[];
@@ -67,7 +70,9 @@ async function load() {
   loading.value = true;
   try {
     const current = await api<
-      ActivitySummary & { files: { id: string; status: string }[] }
+      ActivitySummary & {
+        files: { id: string; status: string; format: string }[];
+      }
     >(`/api/v1/activities/${encodeURIComponent(String(route.params.id))}`, {
       signal: controller.signal,
     });
@@ -153,6 +158,13 @@ onMounted(load);
       </div>
       <div class="heading-actions">
         <a
+          :href="`/api/v1/activities/${activity.id}/thumbnail.svg`"
+          class="button secondary"
+          :download="`activity-${activity.id}.svg`"
+        >
+          <Icon name="download" :size="16" />SVG
+        </a>
+        <a
           v-for="file in activity.files.filter(
             (file) => file.status === 'ready',
           )"
@@ -160,7 +172,7 @@ onMounted(load);
           class="button secondary"
           :href="`/api/v1/activities/${activity.id}/files/${file.id}`"
           download
-          ><Icon name="download" :size="16" />FIT</a
+          ><Icon name="download" :size="16" />{{ file.format.toUpperCase() }}</a
         >
       </div>
     </div>

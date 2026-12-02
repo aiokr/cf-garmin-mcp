@@ -1,13 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
-import {
-  Button,
-  TooltipPopup,
-  TooltipPortal,
-  TooltipPositioner,
-  TooltipRoot,
-  TooltipTrigger,
-} from "base-ui-vue";
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
+import { Button } from "base-ui-vue";
 import type {
   ActivityHeatmap,
   ActivityHeatmapDay,
@@ -19,6 +12,7 @@ import {
   activityCalendar,
   activityDayDescription,
   activityLevel,
+  filterActivityHeatmap,
 } from "../lib/activity-heatmap";
 import { numeric, pace } from "../lib/format";
 
@@ -48,25 +42,72 @@ const emit = defineEmits<{
   rangeChange: [range: { start: string; end: string }];
   selectDate: [date: string];
   dataChange: [data: ActivityHeatmap | null];
+  loadingChange: [loading: boolean];
 }>();
 const year = ref<number | null>(null);
-const data = ref<ActivityHeatmap | null>(null);
+const tooltipId = useId();
+const tooltip = ref<{
+  date: string;
+  text: string;
+  left: number;
+  top: number;
+  above: boolean;
+} | null>(null);
+function showTooltip(event: Event, day: ActivityHeatmapDay) {
+  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  const above = bounds.bottom + 48 > window.innerHeight;
+  tooltip.value = {
+    date: day.date,
+    text: description(day),
+    left: Math.max(12, Math.min(bounds.left, window.innerWidth - 332)),
+    top: above ? bounds.top - 8 : bounds.bottom + 8,
+    above,
+  };
+}
+const sourceData = ref<ActivityHeatmap | null>(null);
+const data = computed(() =>
+  sourceData.value
+    ? filterActivityHeatmap(sourceData.value, props.sport, props.sportGroup)
+    : null,
+);
 const loading = ref(false);
+const revealing = ref(false);
+let finishPhase: (() => void) | undefined;
+function waitPhase(milliseconds: number) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(finish, milliseconds);
+    function finish() {
+      clearTimeout(timer);
+      finishPhase = undefined;
+      resolve();
+    }
+    finishPhase = finish;
+  });
+}
 const error = ref("");
 const focusDate = ref("");
 let requestId = 0;
 const years = ref([Number(props.today.slice(0, 4))]);
 const plot = ref<HTMLElement | null>(null);
-const calendar = computed(() =>
-  data.value
-    ? activityCalendar(data.value.start, data.value.end, data.value.days)
-    : { cells: [], weekCount: 54 },
+const calendar = computed(() => {
+  const range = data.value || activityHeatmapRange(year.value, props.today);
+  return activityCalendar(range.start, range.end, data.value?.days || []);
+});
+const revealStyles = computed(() =>
+  calendar.value.cells.map((_, index) => ({
+    "--reveal-delay": `${(Math.floor(index / 7) / calendar.value.weekCount) * 700}ms`,
+  })),
 );
 const today = computed(() => data.value?.today || props.today);
-const hasRaces = computed(() =>
-  calendar.value.cells.some(
-    (day) => day && day.date <= today.value && day.raceCount > 0,
-  ),
+const hasRaces = computed(
+  () =>
+    (props.locale === "en" &&
+      (!props.sportGroup ||
+        props.sportGroup === "all" ||
+        props.sportGroup === "running")) ||
+    calendar.value.cells.some(
+      (day) => day && day.date <= today.value && day.raceCount > 0,
+    ),
 );
 const sportLegends = computed(() => {
   const present = new Set(
@@ -79,10 +120,18 @@ const sportLegends = computed(() => {
   const categories = [
     { value: "running", label: text("Running", "跑步") },
     { value: "swimming", label: text("Swimming", "游泳") },
+    { value: "cycling", label: text("Cycling", "骑行") },
+    { value: "hiking", label: text("Hiking", "徒步") },
     { value: "strength", label: text("Strength training", "力量训练") },
     { value: "other", label: text("Other activities", "其他运动") },
   ] as const;
-  return categories.filter((category) => present.has(category.value));
+  return categories.filter((category) =>
+    props.locale === "en"
+      ? !props.sportGroup ||
+        props.sportGroup === "all" ||
+        category.value === props.sportGroup
+      : present.has(category.value),
+  );
 });
 const totalCount = computed(
   () => data.value?.days.reduce((sum, day) => sum + day.count, 0) || 0,
@@ -109,24 +158,25 @@ function description(day: ActivityHeatmapDay) {
 }
 async function load() {
   const id = ++requestId;
-  emit("dataChange", null);
+  finishPhase?.();
+  revealing.value = false;
   emit("rangeChange", activityHeatmapRange(year.value, props.today));
   loading.value = true;
   error.value = "";
   focusDate.value = "";
-  data.value = null;
+  tooltip.value = null;
+  sourceData.value = null;
+  await nextTick();
+  if (id !== requestId) return;
+  const sweepStarted = performance.now();
+  let result: ActivityHeatmap;
   try {
     const query = new URLSearchParams();
     if (year.value !== null) query.set("year", String(year.value));
-    if (props.sport) query.set("sport", props.sport);
-    if (props.sportGroup) query.set("sportGroup", props.sportGroup);
-    const result = await api<ActivityHeatmap>(`${props.endpoint}?${query}`);
-    if (id !== requestId) return;
-    data.value = result;
-    emit("dataChange", result);
-    years.value = result.years;
+    result = await api<ActivityHeatmap>(`${props.endpoint}?${query}`);
   } catch (e) {
-    if (id === requestId)
+    if (id === requestId) {
+      loading.value = false;
       error.value =
         e instanceof ApiError && props.locale !== "en"
           ? e.message
@@ -134,9 +184,28 @@ async function load() {
               "Unable to load the activity heatmap. Please try again.",
               "暂时无法读取运动热力图，请稍后重试。",
             );
+    }
+    return;
+  }
+  try {
+    if (id !== requestId) return;
+    const animate = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (animate) {
+      await waitPhase(1100 - ((performance.now() - sweepStarted) % 1100));
+      if (id !== requestId) return;
+    }
+    sourceData.value = result;
+    years.value = result.years;
+    revealing.value = animate;
+    loading.value = false;
+    await nextTick();
+    if (id === requestId && plot.value)
+      plot.value.scrollLeft = year.value === null ? plot.value.scrollWidth : 0;
+    if (animate) await waitPhase(1100);
   } finally {
     if (id === requestId) {
       loading.value = false;
+      revealing.value = false;
       await nextTick();
       if (id === requestId && plot.value)
         plot.value.scrollLeft =
@@ -164,29 +233,29 @@ function moveFocus(event: KeyboardEvent, index: number) {
   const grid = (event.currentTarget as HTMLElement).parentElement;
   grid?.querySelector<HTMLButtonElement>(`[data-date="${next.date}"]`)?.focus();
 }
+watch(data, (value) => emit("dataChange", value), { immediate: true });
 watch(
-  () => [
-    year.value,
-    props.refreshKey,
-    props.today,
-    props.sport,
-    props.sportGroup,
-  ],
-  load,
-  {
-    immediate: true,
-  },
+  () => loading.value || revealing.value,
+  (value) => emit("loadingChange", value),
+  { immediate: true },
 );
+onBeforeUnmount(() => {
+  requestId++;
+  finishPhase?.();
+});
+watch(() => [year.value, props.refreshKey, props.today, props.endpoint], load, {
+  immediate: true,
+});
 </script>
 <template>
   <section
     class="activity-heatmap"
     aria-labelledby="activity-heatmap-title"
-    :aria-busy="loading"
+    :aria-busy="loading || revealing"
   >
     <div class="panel-heading heatmap-heading">
       <h2 id="activity-heatmap-title">
-        {{ text("Activity heatmap", "运动热力图") }}
+        {{ text("HEATMAP", "运动热力图") }}
       </h2>
       <div
         class="heatmap-years"
@@ -221,148 +290,175 @@ watch(
         </option>
       </select>
     </div>
-    <p v-if="loading" class="heatmap-message" role="status">
+    <p v-if="loading" class="heatmap-loading-status" role="status">
       {{ text("Loading activities…", "读取运动记录…") }}
     </p>
-    <div v-else-if="error" class="heatmap-message" role="alert">
+    <div v-if="error" class="heatmap-message" role="alert">
       {{ error }}
       <Button type="button" class="button secondary" @click="load">{{
         text("Retry", "重试")
       }}</Button>
     </div>
-    <p v-else-if="!totalCount" class="heatmap-message chart-empty">
-      {{ text("No data yet", "暂无数据") }}
-    </p>
-    <template v-else>
-      <div v-if="showSummary" class="heatmap-summary">
-        <strong
-          >{{ numeric(totalCount)
-          }}<small> {{ text("activities", "次运动") }}</small></strong
+    <div
+      v-if="loading && showSummary"
+      class="heatmap-summary heatmap-summary-placeholder"
+      aria-hidden="true"
+    >
+      <span />
+    </div>
+    <div v-else-if="showSummary" class="heatmap-summary">
+      <strong
+        >{{ numeric(totalCount)
+        }}<small> {{ text("activities", "次运动") }}</small></strong
+      >
+      <template v-if="data?.summary">
+        <span
+          >{{ numeric(data.summary.runningCount) }}
+          {{ text("runs", "次跑步") }}</span
         >
-        <template v-if="data?.summary">
-          <span
-            >{{ numeric(data.summary.runningCount) }}
-            {{ text("runs", "次跑步") }}</span
-          >
-          <span :title="text('Total running distance', '跑步总距离')"
-            >{{
-              numeric(
-                data.summary.runningDistanceM === null
-                  ? null
-                  : data.summary.runningDistanceM / 1000,
-                2,
-              )
-            }}
-            {{ text("km", "千米") }}</span
-          >
-          <span
-            v-if="'averagePaceSecondsPerKm' in data.summary"
-            :title="
-              text(
-                'Distance-weighted running pace, using runs with valid distance and duration.',
-                '按距离加权的跑步平均配速，仅统计距离和时长均有效的跑步',
-              )
-            "
-            >{{ text("Average pace", "平均配速") }}
-            {{
-              pace(
-                data.summary.averagePaceSecondsPerKm
-                  ? 1000 / data.summary.averagePaceSecondsPerKm
-                  : null,
-              )
-            }}</span
-          >
-        </template>
-        <span v-else
-          >{{ data?.days.length || 0 }} {{ text("active days", "个运动日") }} ·
+        <span :title="text('Total running distance', '跑步总距离')"
+          >{{
+            numeric(
+              data.summary.runningDistanceM === null
+                ? null
+                : data.summary.runningDistanceM / 1000,
+              2,
+            )
+          }}
+          {{ text("km", "千米") }}</span
+        >
+        <span
+          v-if="'averagePaceSecondsPerKm' in data.summary"
+          :title="
+            text(
+              'Distance-weighted running pace, using runs with valid distance and duration.',
+              '按距离加权的跑步平均配速，仅统计距离和时长均有效的跑步',
+            )
+          "
+          >{{ text("Average pace", "平均配速") }}
           {{
-            totalSeconds === null
-              ? text("Duration unavailable", "时长暂无数据")
-              : text(
-                  `${numeric(totalSeconds / 3600, 1)} hours total`,
-                  `累计 ${numeric(totalSeconds / 3600, 1)} 小时`,
-                )
+            pace(
+              data.summary.averagePaceSecondsPerKm
+                ? 1000 / data.summary.averagePaceSecondsPerKm
+                : null,
+            )
           }}</span
         >
-      </div>
-      <TooltipRoot v-slot="{ payload }">
-        <div
-          ref="plot"
-          class="heatmap-plot"
-          role="region"
-          :aria-label="
-            year === null
-              ? text('Activity calendar for the past year', '近一年运动日历')
-              : text(`Activity calendar for ${year}`, `${year} 年运动日历`)
-          "
-        >
-          <div
-            class="heatmap-calendar"
-            :style="{ '--weeks': calendar.weekCount }"
-          >
-            <div class="heatmap-days">
-              <template v-for="(day, index) in calendar.cells" :key="index">
-                <TooltipTrigger
-                  v-if="day"
-                  type="button"
-                  class="heatmap-cell"
-                  :data-date="day.date"
-                  :data-level="activityLevel(day)"
-                  :data-sport="day.sportCategory || 'other'"
-                  :data-race="day.raceCount > 0"
-                  :data-future="day.date > today"
-                  :data-selected="day.date === selectedDate"
-                  :disabled="!day.count || day.date > today"
-                  :aria-label="description(day)"
-                  :payload="description(day)"
-                  :delay="100"
-                  :tabindex="day.date === (focusDate || defaultFocus) ? 0 : -1"
-                  @focus="focusDate = day.date"
-                  @keydown="moveFocus($event, index)"
-                  @click="emit('selectDate', day.date)"
-                />
-                <span
-                  v-else
-                  class="heatmap-cell heatmap-padding"
-                  aria-hidden="true"
-                />
-              </template>
-            </div>
-          </div>
-        </div>
-        <TooltipPortal>
-          <TooltipPositioner
-            class="heatmap-tooltip-positioner"
-            position-method="fixed"
-            :side-offset="8"
-            :collision-padding="12"
-          >
-            <TooltipPopup class="heatmap-tooltip">{{ payload }}</TooltipPopup>
-          </TooltipPositioner>
-        </TooltipPortal>
-      </TooltipRoot>
-      <div
-        class="heatmap-footer"
-        :style="{ '--heatmap-grid-width': `${calendar.weekCount * 14 - 3}px` }"
+      </template>
+      <span v-else
+        >{{ data?.days.length || 0 }} {{ text("active days", "个运动日") }} ·
+        {{
+          totalSeconds === null
+            ? text("Duration unavailable", "时长暂无数据")
+            : text(
+                `${numeric(totalSeconds / 3600, 1)} hours total`,
+                `累计 ${numeric(totalSeconds / 3600, 1)} 小时`,
+              )
+        }}</span
       >
-        <div class="heatmap-legends">
-          <div v-if="hasRaces" class="heatmap-race-legend">
-            <i aria-hidden="true" />{{ text("Race", "比赛") }}
-          </div>
-          <div
-            v-for="category in sportLegends"
-            :key="category.value"
-            class="heatmap-sport-legend"
-          >
-            <i
+    </div>
+    <div
+      ref="plot"
+      class="heatmap-plot"
+      role="region"
+      @scroll="tooltip = null"
+      @keydown.esc="tooltip = null"
+      :aria-label="
+        year === null
+          ? text('Activity calendar for the past year', '近一年运动日历')
+          : text(`Activity calendar for ${year}`, `${year} 年运动日历`)
+      "
+    >
+      <div class="heatmap-calendar" :style="{ '--weeks': calendar.weekCount }">
+        <div
+          class="heatmap-days"
+          :class="{
+            'heatmap-days-loading': loading,
+            'heatmap-days-revealing': revealing,
+          }"
+          :aria-hidden="loading || undefined"
+        >
+          <template v-for="(day, index) in calendar.cells" :key="index">
+            <span
+              v-if="loading && day"
+              class="heatmap-cell heatmap-cell-loading"
+              :style="{
+                animationDelay: `${(Math.floor(index / 7) / calendar.weekCount) * 700}ms`,
+              }"
+            />
+            <button
+              v-else-if="day"
+              type="button"
+              class="heatmap-cell"
+              :style="revealStyles[index]"
+              :data-date="day.date"
+              :data-level="activityLevel(day)"
+              :data-sport="day.sportCategory || 'other'"
+              :data-race="day.raceCount > 0"
+              :data-future="day.date > today"
+              :data-selected="day.date === selectedDate"
+              :disabled="!day.count || day.date > today"
+              :aria-label="description(day)"
+              :aria-describedby="
+                tooltip?.date === day.date ? tooltipId : undefined
+              "
+              :tabindex="day.date === (focusDate || defaultFocus) ? 0 : -1"
+              @focus="
+                focusDate = day.date;
+                showTooltip($event, day);
+              "
+              @blur="tooltip = null"
+              @pointerenter="showTooltip($event, day)"
+              @pointerleave="tooltip = null"
+              @keydown="moveFocus($event, index)"
+              @click="emit('selectDate', day.date)"
+            />
+            <span
+              v-else
+              class="heatmap-cell heatmap-padding"
               aria-hidden="true"
-              :style="{ background: `var(--heatmap-${category.value}-2)` }"
-            />{{ category.label }}
-          </div>
+            />
+          </template>
         </div>
-        <slot name="legend-end" />
       </div>
-    </template>
+    </div>
+    <Teleport to="body">
+      <div
+        v-if="tooltip"
+        :id="tooltipId"
+        role="tooltip"
+        class="heatmap-tooltip"
+        :style="{
+          left: `${tooltip.left}px`,
+          top: `${tooltip.top}px`,
+          transform: tooltip.above ? 'translateY(-100%)' : undefined,
+        }"
+      >
+        {{ tooltip.text }}
+      </div>
+    </Teleport>
+    <div
+      class="heatmap-footer"
+      :class="{ 'heatmap-footer-loading': loading }"
+      :style="{ '--heatmap-grid-width': `${calendar.weekCount * 17 - 3}px` }"
+    >
+      <div class="heatmap-legends">
+        <div v-if="hasRaces" class="heatmap-race-legend">
+          <i aria-hidden="true" />{{ text("Race", "比赛") }}
+        </div>
+        <div
+          v-for="category in sportLegends"
+          :key="category.value"
+          class="heatmap-sport-legend"
+        >
+          <i
+            aria-hidden="true"
+            :style="{ background: `var(--heatmap-${category.value}-2)` }"
+          />{{ category.label }}
+        </div>
+      </div>
+      <slot name="legend-end" />
+    </div>
   </section>
 </template>
 <style scoped>
@@ -429,6 +525,16 @@ watch(
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
+.heatmap-summary-placeholder {
+  height: 38.4px;
+  align-items: center;
+}
+.heatmap-summary-placeholder span {
+  width: 160px;
+  height: 18px;
+  border-radius: var(--radius);
+  background: var(--background-2);
+}
 .heatmap-summary small,
 .heatmap-summary > span {
   font-size: 11px;
@@ -437,7 +543,7 @@ watch(
 }
 .heatmap-plot {
   flex-shrink: 0;
-  height: 99px;
+  height: 120px;
   margin: 0 24px;
   padding: 4px 0 0;
   overflow-x: auto;
@@ -451,6 +557,7 @@ watch(
   align-items: center;
   gap: 12px;
   margin: 16px 24px 8px;
+  min-height: 12px;
 }
 .heatmap-legends {
   display: flex;
@@ -469,8 +576,8 @@ watch(
 }
 .heatmap-race-legend i,
 .heatmap-sport-legend i {
-  width: 11px;
-  height: 11px;
+  width: 14px;
+  height: 14px;
   border-radius: 1px;
   background: var(--accent-warm-300);
 }
@@ -480,23 +587,71 @@ watch(
 .heatmap-days {
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(7, 11px);
-  grid-template-columns: repeat(var(--weeks), 11px);
+  grid-template-rows: repeat(7, 14px);
+  grid-template-columns: repeat(var(--weeks), 14px);
   gap: 3px;
 }
+.heatmap-days-revealing .heatmap-cell {
+  animation: heatmap-reveal 360ms ease-in-out var(--reveal-delay) both;
+}
+.heatmap-days-loading .heatmap-cell,
+.heatmap-days-revealing .heatmap-cell {
+  transition: none;
+}
+.heatmap-cell-loading {
+  animation: heatmap-loading-sweep 1.1s ease-in-out infinite;
+}
+@keyframes heatmap-loading-sweep {
+  0%,
+  24%,
+  100% {
+    background: var(--heatmap-empty);
+  }
+  12% {
+    background: var(--heatmap-loading-sweep);
+  }
+}
+@keyframes heatmap-reveal {
+  0% {
+    background: var(--heatmap-empty);
+  }
+  35% {
+    background: var(--heatmap-loading-sweep);
+  }
+  100% {
+    background: var(--cell-color);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .heatmap-cell-loading,
+  .heatmap-days-revealing .heatmap-cell {
+    animation: none;
+  }
+  .heatmap-days .heatmap-cell {
+    transition: none;
+  }
+}
 .heatmap-cell {
+  --cell-color: var(--heatmap-empty);
   --heatmap-1: var(--heatmap-other-1);
   --heatmap-2: var(--heatmap-other-2);
   --heatmap-3: var(--heatmap-other-3);
   --heatmap-4: var(--heatmap-other-4);
   display: block;
-  width: 11px;
-  height: 11px;
+  width: 14px;
+  height: 14px;
   min-width: 0;
   padding: 0;
   border: 0;
   border-radius: 1px;
-  background: var(--background-2);
+  background: var(--cell-color);
+  transition: background-color 180ms ease-out;
+}
+.heatmap-cell,
+.heatmap-cell:disabled,
+.heatmap-cell[aria-disabled="true"] {
+  cursor: default;
+  opacity: 1;
 }
 .heatmap-cell[data-sport="running"] {
   --heatmap-1: var(--heatmap-running-1);
@@ -510,26 +665,38 @@ watch(
   --heatmap-3: var(--heatmap-swimming-3);
   --heatmap-4: var(--heatmap-swimming-4);
 }
+.heatmap-cell[data-sport="cycling"] {
+  --heatmap-1: var(--heatmap-cycling-1);
+  --heatmap-2: var(--heatmap-cycling-2);
+  --heatmap-3: var(--heatmap-cycling-3);
+  --heatmap-4: var(--heatmap-cycling-4);
+}
 .heatmap-cell[data-sport="strength"] {
   --heatmap-1: var(--heatmap-strength-1);
   --heatmap-2: var(--heatmap-strength-2);
   --heatmap-3: var(--heatmap-strength-3);
   --heatmap-4: var(--heatmap-strength-4);
 }
+.heatmap-cell[data-sport="hiking"] {
+  --heatmap-1: var(--heatmap-hiking-1);
+  --heatmap-2: var(--heatmap-hiking-2);
+  --heatmap-3: var(--heatmap-hiking-3);
+  --heatmap-4: var(--heatmap-hiking-4);
+}
 .heatmap-cell[data-level="1"] {
-  background: var(--heatmap-1);
+  --cell-color: var(--heatmap-1);
 }
 .heatmap-cell[data-level="2"] {
-  background: var(--heatmap-2);
+  --cell-color: var(--heatmap-2);
 }
 .heatmap-cell[data-level="3"] {
-  background: var(--heatmap-3);
+  --cell-color: var(--heatmap-3);
 }
 .heatmap-cell[data-level="4"] {
-  background: var(--heatmap-4);
+  --cell-color: var(--heatmap-4);
 }
 .heatmap-cell[data-race="true"] {
-  background: var(--accent-warm-300);
+  --cell-color: var(--accent-warm-300);
 }
 .heatmap-cell[data-selected="true"] {
   outline: 2px solid var(--text-1);
@@ -539,26 +706,27 @@ watch(
   opacity: 0.35;
   cursor: default;
 }
+.heatmap-days-revealing .heatmap-cell[data-future="true"] {
+  opacity: 1;
+}
 .heatmap-padding {
   visibility: hidden;
 }
-.heatmap-tooltip-positioner {
-  z-index: 60;
-}
-.heatmap-tooltip-positioner[data-anchor-hidden] {
-  visibility: hidden;
-}
 .heatmap-tooltip {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  width: max-content;
   max-width: calc(100vw - 24px);
   padding: 6px 10px;
   border-radius: 8px;
   background: var(--neutral-800);
   color: var(--neutral-25);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--neutral-800) 12%, transparent);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.5;
-  white-space: nowrap;
+  white-space: normal;
 }
 .heatmap-message {
   display: flex;
@@ -571,6 +739,16 @@ watch(
   padding: 24px;
   color: var(--text-2);
   font-size: 12px;
+}
+.heatmap-loading-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 @media (max-width: 600px) {
   .heatmap-years {

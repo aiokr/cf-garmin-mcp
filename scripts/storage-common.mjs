@@ -1,7 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { parse, printParseErrorCode } from "jsonc-parser";
 import { configPathForTarget } from "./deploy-config.mjs";
+
+export function archiveExtension(key) {
+  const extension = /\.(fit|gpx)$/.exec(key)?.[0];
+  if (!extension) throw new Error("Unsupported activity archive format");
+  return extension;
+}
 
 export function options() {
   const args = process.argv.slice(2);
@@ -46,10 +53,11 @@ export function wrangler(args, target) {
       "Wrangler d1 export uses the standard local state; --persist-to is not supported for backup.",
     );
   const result = spawnSync(
-    "pnpm",
+    process.execPath,
     [
-      "exec",
-      "wrangler",
+      fileURLToPath(
+        new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url),
+      ),
       "--config",
       configPathForTarget(target.target),
       ...args,

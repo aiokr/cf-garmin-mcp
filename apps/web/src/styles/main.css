@@ -47,7 +47,7 @@
   color: var(--text-1);
   border: 1px solid var(--border-1);
   border-radius: var(--radius);
-  box-shadow: 0 8px 30px rgb(0 0 0 / 12%);
+  box-shadow: 0 8px 30px color-mix(in srgb, var(--neutral-800) 12%, transparent);
   pointer-events: auto;
 }
 .app-toast p {

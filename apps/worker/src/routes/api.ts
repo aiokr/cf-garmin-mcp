@@ -33,6 +33,10 @@ import {
   defaultRange,
 } from "../services/queries";
 import { dateInZone, startSync } from "../services/sync";
+import {
+  activityThumbnail,
+  THUMBNAIL_CACHE_CONTROL,
+} from "../services/activity-thumbnail";
 
 import {
   trackSummary,
@@ -190,6 +194,22 @@ apiRoutes.get("/activities/:id", async (c) => {
     requestId: c.get("requestId"),
   });
 });
+apiRoutes.get("/activities/:id/thumbnail.svg", async (c) => {
+  const image = await activityThumbnail(
+    c.env,
+    c.get("owner").id,
+    c.req.param("id"),
+  );
+  return c.body(image, 200, {
+    "Content-Type": "image/svg+xml; charset=utf-8",
+    "Cache-Control": image.includes('data-unavailable="true"')
+      ? "private, no-store"
+      : THUMBNAIL_CACHE_CONTROL,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+  });
+});
+
 apiRoutes.get("/activities/:id/details", async (c) => {
   const maxPoints = parsed(
     z.coerce.number().int().min(50).max(5000),
@@ -228,8 +248,11 @@ apiRoutes.get("/activities/:id/files/:fileId", async (c) => {
   );
   return new Response(bytes, {
     headers: {
-      "Content-Type": "application/octet-stream",
-      "Content-Disposition": 'attachment; filename="activity.fit"',
+      "Content-Type":
+        file.format === "gpx"
+          ? "application/gpx+xml"
+          : "application/octet-stream",
+      "Content-Disposition": `attachment; filename="activity.${file.format === "gpx" ? "gpx" : "fit"}"`,
       "Cache-Control": "private, no-store",
       "Content-Length": String(file.size_bytes),
       "X-Content-Type-Options": "nosniff",

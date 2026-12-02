@@ -11,6 +11,7 @@ The project code is MIT licensed. Dependencies keep their own licenses; retain u
 | Hono / Zod                                       | MIT                           | Routing and input validation                                          |
 | fit-file-parser                                  | MIT                           | Strict FIT parser; [notice](third-party/fit-file-parser-LICENSE)      |
 | fflate                                           | MIT                           | Bounded ZIP extraction                                                |
+| saxes / xmlchars                                 | ISC / MIT                     | Bounded GPX XML parsing; [saxes notice](third-party/saxes-LICENSE), [xmlchars notice](third-party/xmlchars-LICENSE) |
 | Apache ECharts                                   | Apache-2.0                    | Charts                                                                |
 | MapLibre GL JS                                   | BSD-3-Clause                  | Map rendering                                                         |
 | MCP TypeScript SDK                               | MIT                           | Streamable HTTP transport                                             |

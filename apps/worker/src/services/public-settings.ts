@@ -88,7 +88,7 @@ export function trimPrivateEndpoints(
     .filter((segment) => segment.length >= 2);
 }
 
-/** No public track delivery until that feature is introduced. Future callers must use this guard. */
+/** Public geometry must respect the sharing switch and endpoint privacy zones. */
 export function publicTrackSegments(
   segments: LngLat[][],
   settings: PublicSettings,

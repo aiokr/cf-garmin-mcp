@@ -6,6 +6,8 @@
 
 Node.js 24.12+，pnpm 10.33.0。运行 `pnpm install --frozen-lockfile` → `pnpm secrets:local` → `pnpm db:migrate:local` → `pnpm dev`。地址按当前请求自动识别，支持 localhost、127.0.0.1、IPv6 回环地址及不同开发端口；浏览器写操作的 Origin 必须与当前访问地址一致。生产 HTTPS Cookie 启用 Secure/HttpOnly/SameSite=Lax；仅回环地址允许开发用 HTTP 并关闭 Secure。
 
+`pnpm dev` 同时启动 Vite（`http://localhost:5173`）和 Wrangler（`127.0.0.1:8787`）。开发请访问 Vite 地址，支持 Vue/样式热更新和 Vue DevTools 工具栏；API、MCP 和 OAuth discovery 通过保留 Host 的代理访问后端。Ctrl+C 同时停止两个进程。`pnpm dev:preview` 则在 `http://localhost:8787` 预览构建产物，不提供前端热更新或开发工具栏。
+
 ## 按钮部署与资源自动准备
 
 完整的浏览器操作步骤见 [README 一键部署](../README.md#一键部署)。源仓库公开后可使用官方 Deploy 按钮；私有仓库通过 Workers Builds 连接自己的仓库。构建目录为根目录，构建命令 `pnpm build`，部署命令 `pnpm run deploy`。
@@ -100,6 +102,7 @@ pnpm restore --local --persist-to .wrangler/restore-test --from .wrangler/backup
 数据库迁移以 `apps/worker/migrations/20261129-001.sql` 为初始化基线，后续按日期追加增量迁移，禁止修改已部署的基线文件：
 
 - 新数据库：运行普通迁移命令，按顺序应用基线和全部增量迁移。
+- 本地旧开发数据库：直接运行 `pnpm db:migrate:local`。命令先导出完整 SQL 到 `.wrangler/migration-baselines/`，在副本中验证已知旧结构、补齐健康及训练范围字段、转换活动 ID，并应用现有增量迁移后对齐记录。同一原始活动 ID 的相同副本会合并并保留可用 FIT 引用，R2 对象不删除；摘要或 FIT 内容冲突、未知结构及旧活动 ID 与轨迹摘要混用时停止。该自动兼容流程仅用于本地，远程仍按下项处理。
 - 已经应用旧迁移、结构与当前基线一致的数据库：先运行 `pnpm db:baseline --remote`（本地使用 `pnpm db:baseline --local`），核对完整 schema 后统一迁移记录；后续普通迁移会识别 `20261129-001.sql` 已应用。
 
 对齐命令先比较所有业务表、索引和触发器，并将原迁移记录与结构保存到 Git 忽略的 `.wrangler/migration-baselines/`（目录 0700、文件 0600），然后只更新 `d1_migrations`，将已知的旧记录合并为一条新基线记录，不重建业务表或清空数据。结构不一致或存在未知迁移记录时停止，不能跳过校验直接标记成功。远端操作只使用 `wrangler.local.jsonc` 中的 DB；命令不发布 Worker。

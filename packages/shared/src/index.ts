@@ -57,7 +57,7 @@ export type ProviderStatus = {
   code: string | null;
 };
 export type HeatmapSportCategory =
-  "running" | "swimming" | "strength" | "other";
+  "running" | "swimming" | "cycling" | "hiking" | "strength" | "other";
 export type ActivityHeatmapDay = {
   date: string;
   count: number;
@@ -74,6 +74,10 @@ export type ActivityHeatmap = {
   start: string;
   end: string;
   days: ActivityHeatmapDay[];
+  sportDays?: (ActivityHeatmapDay & {
+    sport: string;
+    sportGroup: Exclude<SportGroup, "all">;
+  })[];
   summary?: {
     runningCount: number;
     runningDistanceM: number | null;
@@ -183,6 +187,7 @@ export const SPORT_GROUPS = [
   "swimming",
   "hiking",
   "cycling",
+  "strength",
   "other",
 ] as const;
 export type SportGroup = (typeof SPORT_GROUPS)[number];
@@ -217,7 +222,10 @@ export type PublicActivity = Pick<
   | "duration_s"
   | "distance_m"
 > &
-  Partial<Pick<ActivitySummary, "avg_speed_mps" | "avg_hr">>;
+  Partial<Pick<ActivitySummary, "avg_speed_mps" | "avg_hr">> & {
+    thumbnailUrl?: string;
+    thumbnailRevision?: string;
+  };
 export type ApiResponse<T> = { data: T; requestId: string };
 export type ApiErrorBody = {
   error: { code: string; message: string };

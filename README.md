@@ -8,19 +8,23 @@
 
 公开主页不显示登录或后台入口。管理者需手动访问 `/dashboard/login`，首次在此创建唯一 Owner；登录后进入 `/dashboard`，其他后台页面统一位于 `/dashboard/…`。Remote MCP 地址仍为 `/mcp`。
 
-隐私位置支持地图选点、经纬度输入和半径（50–5000 米），最多保存 20 个位置。轨迹公开开关默认关闭；当前保存偏好但不提供公开轨迹。后续分享轨迹使用服务端起终点裁剪，只移除隐私区内的起终点连续路段，中途经过保留，原始数据不修改。
+隐私位置支持地图选点、经纬度输入和半径（50–5000 米），最多保存 20 个位置。轨迹公开开关默认关闭；开启后在首页展示轨迹 SVG 缩略图。公开缩略图使用服务端起终点裁剪，只移除隐私区内的起终点连续路段，中途经过保留，原始数据不修改。
 
 ## 功能
 
 - Better Auth + D1：首次访问以邮箱密码创建唯一 Owner，无需初始化密钥；支持登录、退出、改密、部署者 CLI 恢复。初始化完成后永久关闭创建入口及公开注册。
 - Garmin：Personal API / 环境变量账号密码两种模式，CN/GLOBAL 路由，Mobile SSO → DI OAuth2、MFA、加密 token、每连接 DO 串行续期和解绑。
-- 数据：活动、每日健康、睡眠、训练指标、设备、纪录；D1 幂等摘要、私有 R2 FIT、CRC/SHA-256 校验、按需曲线/分段/轨迹。
+- 数据：活动、每日健康、睡眠、训练指标、设备、纪录；D1 幂等摘要、私有 R2 FIT / GPX、CRC/SHA-256 校验、按需曲线/分段/轨迹。
 - 同步：Cron + Workflows，最近 7 天优先、历史补录、重叠窗口、分流游标、限流退避、失败任务重试及归档修复。
 - Dashboard：Overview、活动筛选/详情、健康/训练图表、OSM 轨迹、设置及任务状态；Base UI Vue、Lucide、Tripper Press 品牌明暗主题。无数据时保留空值。
 - MCP：Streamable HTTP、OAuth discovery、动态客户端注册、S256 PKCE、资源与 scope 校验；独立授权清单、最近访问、即时撤销。
 - 运维：根目录单 Worker 部署、官方迁移生成、CI、备份/空目标恢复、默认关闭日志遥测。
 
 功能证据和未验收项见 [验收记录](docs/implementation.md)。
+
+运动列表支持 256×256 SVG 缩略图；详情页仅保留 SVG 下载，不展示预览。生成规则：有 GPS 时按运动类型配色，保持路线方向和比例，并保留轨迹断点；无 GPS 时绘制径向心率外环、内曲线及 70 bpm 参考圆；内外环使用同一时间轴，跳过暂停及无效心率，按有效采样顺序平均分配角度并铺满 360°，不受运动是否满一小时影响。外环采用绝对 BPM 分档（<100、100–119、120–139、140–159、≥160），不代表 Garmin 个人训练区间；GPS 与心率均缺失或原始文件未归档时显示占位图。首次查看从已归档 FIT / GPX 按需生成，以活动来源、原始文件散列和算法版本缓存在私有 R2 的 `thumbnails/` 前缀下；后续源数据变化自动重新生成，无需重新同步历史活动。接口 `/api/v1/activities/:id/thumbnail.svg` 仅限 Owner 会话访问；公开缩略图通过 `/api/public/activities/:id/thumbnail.svg` 提供，遵循轨迹、心率开关与隐私位置，使用独立 R2 缓存。已生成 SVG 使用 `Cache-Control: private, max-age=2419200` 在浏览器缓存 28 日，未归档占位图不缓存；图片 URL 随源数据或公开设置变化更新。首页 Activities 去除外边框，按年切换并一次显示全年记录；桌面每行 12 个、手机每行 4 个缩略图，下方以 12px 字号居中显示 `YY.MM.DD` 日期与公里数；备份仍以原始 FIT / GPX 为准，恢复后按需重建缩略图。
+
+支持 Garmin 设备记录的 FIT，以及从其他平台导入 Garmin Connect 后返回的 GPX（原文件或 ZIP）。ZIP 同时包含两种格式时优先 FIT；GPX 保留轨迹分段，可读取时间、海拔及心率/踏频/功率扩展，缺失字段保持空值。GPX 原件按 `.gpx` 存入私有 R2，详情下载显示真实格式，地图、缩略图、归档修复及备份恢复均兼容。升级后在「设置 → 同步」选择「原始文件」重试即可补齐此前 `FIT_MISSING_FROM_ARCHIVE` 的活动，无需删除运动记录。现有 `archive_fit` 设置和 `FIT_BUCKET` / `MAX_FIT_BYTES` 配置名称保持兼容，现同时适用于 FIT / GPX。
 
 活动摘要保留 Garmin 的 `eventType` 分类（如 `race` 比赛、`training` 训练，缺失时为 `null`）。首页热力图中，当天只要有一场比赛便标为橙色 `#e69d65`，普通运动日仍按时长显示深浅；悬停可查看比赛场数。升级时自动应用新增字段迁移，旧活动需重新同步相应历史日期才能补齐分类。
 
@@ -115,7 +119,7 @@ pnpm secrets:local
 | `GARMIN_AUTH_MODE` | 二选一：`credentials`（当前默认）或 `personal_api`                       |
 | `GARMIN_REGION`    | 按 Garmin 账户所属区域选择 `CN`（中国区，当前默认）或 `GLOBAL`（国际区） |
 
-本地无需配置地址，可直接使用 `http://localhost:8787` 或 `http://127.0.0.1:8787`。浏览器写操作的 Origin 必须与当前访问地址一致。本地也使用内置固定时区 `Asia/Shanghai` 和 OSM 默认底图，无需配置时区或瓦片地址；`PROVIDER_KEY_VERSION` 保持默认 `1`，仅密钥轮换时才修改。
+本地无需配置地址，开发时访问 `http://localhost:5173`。浏览器写操作的 Origin 必须与当前访问地址一致。本地也使用内置固定时区 `Asia/Shanghai` 和 OSM 默认底图，无需配置时区或瓦片地址；`PROVIDER_KEY_VERSION` 保持默认 `1`，仅密钥轮换时才修改。
 
 然后在 `.dev.vars` 中追加所选模式的凭据。使用 `credentials` 时填写 Garmin 账号密码：
 
@@ -141,11 +145,15 @@ pnpm dev
 
 本地开发使用 Wrangler 模拟的 D1、R2 等资源，状态保存在 `.wrangler/state`；无需将配置中的全零 D1 UUID 替换为远程 UUID。迁移命令执行项目已有的建表迁移，不需要手动创建表。
 
-`pnpm dev` 先构建 Vue，再由 Wrangler 在 `http://localhost:8787` 同域提供页面和 API。保持终端运行；修改 `.dev.vars` 或 Wrangler 配置后重启此命令。前端修改后运行 `pnpm build:web` 并刷新。认证写请求必须来自规范 origin，访问时使用 `localhost:8787`，不要换成 `127.0.0.1` 或其他端口。
+已有开发数据库若仍使用 `0001_*` 等旧迁移记录，`pnpm db:migrate:local` 会先将完整 SQL 备份保存到 `.wrangler/migration-baselines/`，在副本中校验并补齐缺失字段、转换旧活动 ID，再应用当前迁移并对齐记录。同一 Garmin 活动跨连接的相同副本会合并，保留可用 FIT 引用和原 R2 路径；内容冲突或未知结构会停止。无需删除 `.wrangler/state` 或手动标记迁移成功。
+
+`pnpm dev` 同时启动 Wrangler 后端和 Vite 前端，无需先构建前端。开发时访问 `http://localhost:5173`，Vue 和样式修改会热更新，页面中可打开 Vue DevTools 开发工具栏。Vite 将 `/api`、`/mcp` 和 `/.well-known` 代理到 `127.0.0.1:8787`，保留浏览器的 Host，让认证来源校验和 OAuth 地址与当前访问地址一致。前端端口被占用时会报错，不会自动切换端口。
+
+保持终端运行，按 Ctrl+C 同时停止前后端；修改 `.dev.vars` 或 Wrangler 配置后重启此命令。也可在两个终端分别运行 `pnpm dev:worker` 和 `pnpm dev:web`。开发后端只使用 `apps/web/public` 作为静态资源目录；`pnpm dev:preview` 在 `http://localhost:8787` 提供构建后的页面和 API，用于预览静态产物，此模式没有前端热更新和开发工具栏，前端修改后需重新构建。
 
 ### 4. 创建 Owner 并完成首次同步
 
-1. 手动打开 [本地管理登录页](http://localhost:8787/dashboard/login)，未初始化时显示「创建账户」。
+1. 手动打开 [本地管理登录页](http://localhost:5173/dashboard/login)，未初始化时显示「创建账户」。
 2. 设置名字、登录邮箱和至少 8 个字符的密码，无需初始化密钥。此账户是本应用唯一 Owner，与 Garmin 登录凭据独立；任何能访问未初始化实例的人均可抢先创建，尤其不要在初始化前将本地服务暴露到公网。
 3. 创建后使用刚设置的邮箱和密码登录。进入「设置 → Garmin 连接」连接账号；若提示 MFA，在页面提交本次验证码。
 4. 在设置页发起同步，查看「同步记录」中的状态，再到总览和运动记录页检查数据。先验证最近数据，再按需补录历史；Personal API 模式不支持训练同步，相关指标可能为空，详见[同步与存储](docs/self-hosting.md#同步与存储)。

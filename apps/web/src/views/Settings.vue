@@ -459,7 +459,7 @@ onBeforeUnmount(() => {
               />自动同步</label
             ><label class="checkbox-label"
               ><input v-model="settings.archive_fit" type="checkbox" />保存原始
-              FIT</label
+              FIT / GPX</label
             >
             <div class="settings-fields">
               <label
@@ -526,7 +526,7 @@ onBeforeUnmount(() => {
             </form>
             <div class="track-backfill" aria-labelledby="tracks-heading">
               <h3 id="tracks-heading" class="settings-subheading">路线摘要</h3>
-              <p>从当前 FIT 文件中生成路线摘要</p>
+              <p>从当前 FIT / GPX 文件中生成路线摘要</p>
               <p v-if="trackCoverage" role="status">
                 可用 {{ trackCoverage.ready }} · 无 GPS
                 {{ trackCoverage.no_gps }} · 等待 {{ trackCoverage.pending }} ·

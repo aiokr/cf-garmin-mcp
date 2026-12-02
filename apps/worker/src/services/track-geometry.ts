@@ -151,6 +151,7 @@ export function generateTrack(
     originalPointCount = 0,
     previousTime: number | null = null;
   let current: LngLat[] = [];
+  let previousSegment: unknown;
   const segments: LngLat[][] = [];
   const finish = () => {
     const clean = distinct(current, limits.dedupM);
@@ -159,6 +160,13 @@ export function generateTrack(
     previousTime = null;
   };
   for (const record of parsed.records) {
+    if (
+      current.length &&
+      record._segment !== undefined &&
+      record._segment !== previousSegment
+    )
+      finish();
+    previousSegment = record._segment;
     const lat = fitDegrees(record.position_lat, 90),
       lon = fitDegrees(record.position_long, 180),
       timestamp = time(record.timestamp);

@@ -12,10 +12,15 @@ import {
   ownerConnection,
 } from "../services/queries";
 import { dateInZone } from "../services/sync";
-import { base64, unbase64 } from "../lib/crypto";
+import { base64, unbase64, sha256 } from "../lib/crypto";
 import { ServiceError } from "../lib/errors";
 import { publicSettings } from "../services/public-settings";
 import { publicOverview } from "../services/public-overview";
+import {
+  activityThumbnail,
+  THUMBNAIL_CACHE_CONTROL,
+  THUMBNAIL_VERSION,
+} from "../services/activity-thumbnail";
 
 export const publicRoutes = new Hono<{
   Bindings: Env;
@@ -28,7 +33,6 @@ const filters = z.object({
   sportGroup: z.enum(SPORT_GROUPS).optional(),
 });
 const pageQuery = filters
-  .omit({ year: true })
   .extend({
     start: dateSchema.optional(),
     end: dateSchema.optional(),
@@ -174,6 +178,34 @@ publicRoutes.get("/sports", async (c) => {
   });
 });
 
+publicRoutes.get("/activities/:id/thumbnail.svg", async (c) => {
+  const owner = await ownerId(c.env);
+  if (!owner) throw new ServiceError("ACTIVITY_NOT_FOUND", 404);
+  const settings = await publicSettings(c.env, owner);
+  if (!settings.publishTracks && !settings.publishHeartRate)
+    throw new ServiceError("ACTIVITY_NOT_FOUND", 404);
+  const activity = await c.env.DB.prepare(
+    "SELECT a.id FROM activities a JOIN provider_connections p ON p.id=a.connection_id WHERE a.id=? AND p.user_id=? AND a.local_date<=?",
+  )
+    .bind(c.req.param("id"), owner, dateInZone(APP_TIMEZONE))
+    .first();
+  if (!activity) throw new ServiceError("ACTIVITY_NOT_FOUND", 404);
+  const image = await activityThumbnail(
+    c.env,
+    owner,
+    c.req.param("id"),
+    settings,
+  );
+  return c.body(image, 200, {
+    "Content-Type": "image/svg+xml; charset=utf-8",
+    "Cache-Control": image.includes('data-unavailable="true"')
+      ? "private, no-store"
+      : THUMBNAIL_CACHE_CONTROL,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+  });
+});
+
 publicRoutes.get("/activities", async (c) => {
   const parsed = pageQuery.safeParse(c.req.query());
   if (!parsed.success) throw new ServiceError("INVALID_INPUT");
@@ -191,6 +223,11 @@ publicRoutes.get("/activities", async (c) => {
     publishHeartRate: settings.publishHeartRate,
   };
   const values: (string | number)[] = [id ?? "", today];
+  if (query.year !== undefined) {
+    if (query.cursor) throw new ServiceError("INVALID_INPUT");
+    clauses.push("a.local_date>=? AND a.local_date<=?");
+    values.push(`${query.year}-01-01`, `${query.year}-12-31`);
+  }
   for (const [column, operator, value] of [
     ["a.local_date", ">=", query.start],
     ["a.local_date", "<=", query.end],
@@ -228,28 +265,52 @@ publicRoutes.get("/activities", async (c) => {
     values.push(cursor.date, cursor.date, cursor.id);
   }
   // Only publish explicitly enabled performance fields; keep account metadata and GPS private.
-  const [pageResult, count] = await Promise.all([
+  const [pageResult, count, yearRange] = await Promise.all([
     c.env.DB.prepare(
-      `SELECT a.id,a.name,a.sport_type,a.eventType,a.local_date,a.duration_s,a.distance_m,
+      `SELECT a.id,a.name,a.sport_type,a.eventType,a.local_date,a.duration_s,a.distance_m,a.source_hash,f.sha256 AS fit_hash,
        CASE WHEN ${settings.publishPace ? 1 : 0}=1 THEN a.avg_speed_mps ELSE NULL END AS avg_speed_mps,
        CASE WHEN ${settings.publishHeartRate ? 1 : 0}=1 THEN a.avg_hr ELSE NULL END AS avg_hr
      FROM activities a JOIN provider_connections c ON c.id=a.connection_id
-     WHERE ${clauses.join(" AND ")} ORDER BY a.local_date DESC,a.id DESC LIMIT ${PAGE_SIZE + 1}`,
+     LEFT JOIN activity_files f ON f.activity_id=a.id AND f.format IN ('fit','gpx') AND f.status='ready'
+     WHERE ${clauses.join(" AND ")} ORDER BY a.local_date DESC,a.id DESC ${query.year === undefined ? `LIMIT ${PAGE_SIZE + 1}` : ""}`,
     )
       .bind(...values)
-      .all<PublicActivity>(),
+      .all<PublicActivity & { source_hash: string; fit_hash: string | null }>(),
     countQuery.first<{ total: number }>(),
+    c.env.DB.prepare(
+      "SELECT MIN(a.local_date) AS first_date FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE c.user_id=? AND a.local_date<=?",
+    )
+      .bind(id ?? "", today)
+      .first<{ first_date: string | null }>(),
   ]);
   const rows = pageResult.results;
   const totalPages = Math.ceil((count?.total ?? 0) / PAGE_SIZE);
-  const items = rows.slice(0, PAGE_SIZE).map((row) => {
-    if (!settings.publishPace) delete row.avg_speed_mps;
-    if (!settings.publishHeartRate) delete row.avg_hr;
-    return row;
-  });
+  const items = await Promise.all(
+    (query.year === undefined ? rows.slice(0, PAGE_SIZE) : rows).map(
+      async ({ source_hash, fit_hash, ...row }) => {
+        if (!settings.publishPace) delete row.avg_speed_mps;
+        if (!settings.publishHeartRate) delete row.avg_hr;
+        const revision = await sha256(
+          JSON.stringify([
+            THUMBNAIL_VERSION,
+            source_hash,
+            fit_hash,
+            settings.publishTracks,
+            settings.publishHeartRate,
+            settings.privacyZones,
+          ]),
+        );
+        row.thumbnailRevision = revision;
+        if (settings.publishTracks || settings.publishHeartRate) {
+          row.thumbnailUrl = `/api/public/activities/${encodeURIComponent(row.id)}/thumbnail.svg?v=${revision}`;
+        }
+        return row;
+      },
+    ),
+  );
   const last = items.at(-1);
   const nextCursor =
-    rows.length > PAGE_SIZE && last
+    query.year === undefined && rows.length > PAGE_SIZE && last
       ? base64(
           new TextEncoder().encode(
             JSON.stringify({ date: last.local_date, id: last.id, context }),
@@ -257,7 +318,15 @@ publicRoutes.get("/activities", async (c) => {
         )
       : null;
   return c.json({
-    data: { items, nextCursor, visibility, totalPages },
+    data: {
+      items,
+      nextCursor,
+      visibility,
+      totalPages: query.year === undefined ? totalPages : items.length ? 1 : 0,
+      firstYear: Number(
+        yearRange?.first_date?.slice(0, 4) ?? today.slice(0, 4),
+      ),
+    },
     requestId: c.get("requestId"),
   });
 });

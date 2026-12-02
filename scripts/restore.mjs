@@ -1,7 +1,12 @@
 import { readFileSync, writeFileSync, unlinkSync, mkdirSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { options, configuration, wrangler } from "./storage-common.mjs";
+import {
+  options,
+  configuration,
+  wrangler,
+  archiveExtension,
+} from "./storage-common.mjs";
 
 process.umask(0o077);
 const target = options();
@@ -43,7 +48,11 @@ for (const object of manifest.objects) {
     !object.r2_key.startsWith("health/")
   )
     throw new Error("Invalid backup object");
-  const file = join(directory, "files", object.sha256 + ".fit");
+  const file = join(
+    directory,
+    "files",
+    object.sha256 + archiveExtension(object.r2_key),
+  );
   const bytes = readFileSync(file);
   if (
     bytes.length !== object.size_bytes ||
@@ -59,9 +68,11 @@ for (const object of manifest.objects)
       "put",
       bucket + "/" + object.r2_key,
       "--file",
-      join(directory, "files", object.sha256 + ".fit"),
+      join(directory, "files", object.sha256 + archiveExtension(object.r2_key)),
       "--content-type",
-      "application/octet-stream",
+      archiveExtension(object.r2_key) === ".gpx"
+        ? "application/gpx+xml"
+        : "application/octet-stream",
     ],
     target,
   );

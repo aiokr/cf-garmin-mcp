@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { sha256 } from "../lib/crypto";
-import { parseFit } from "./fit";
+import { parseActivityFile } from "./activity-file";
 
 // Bounded scans resume on later weekly runs. Previous immutable versions are
 // retained; repair never deletes user data or assumes a cross-storage transaction.
@@ -49,7 +49,7 @@ export async function repairArchives(env: Env) {
     )
       continue;
     const parts =
-      /^health\/([^/]+)\/(?:[^/]+\/)?activities\/(\d+)\/([a-f0-9]{64})\.fit$/.exec(
+      /^health\/([^/]+)\/(?:[^/]+\/)?activities\/(\d+)\/([a-f0-9]{64})\.(fit|gpx)$/.exec(
         object.key,
       );
     if (!parts) {
@@ -96,15 +96,22 @@ export async function repairArchives(env: Env) {
       continue;
     }
     try {
-      await parseFit(bytes, 10);
+      await parseActivityFile(bytes, 10);
     } catch {
       unindexed++;
       continue;
     }
     await env.DB.prepare(
-      "UPDATE activity_files SET r2_key=?,sha256=?,size_bytes=?,status='ready',error_code=NULL WHERE id=? AND status<>'ready' AND EXISTS(SELECT 1 FROM activities a WHERE a.id=activity_files.activity_id AND a.source_hash=?)",
+      "UPDATE activity_files SET r2_key=?,sha256=?,size_bytes=?,format=?,status='ready',error_code=NULL WHERE id=? AND status<>'ready' AND EXISTS(SELECT 1 FROM activities a WHERE a.id=activity_files.activity_id AND a.source_hash=?)",
     )
-      .bind(object.key, parts[3], bytes.length, file.id, file.source_hash)
+      .bind(
+        object.key,
+        parts[3],
+        bytes.length,
+        parts[4],
+        file.id,
+        file.source_hash,
+      )
       .run();
     recovered++;
   }

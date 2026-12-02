@@ -2,6 +2,7 @@
 import type { ActivitySummary } from "../../../../packages/shared/src";
 import { duration, numeric, sportName, pace } from "../lib/format";
 import Icon from "./Icon.vue";
+import ActivityThumbnail from "./ActivityThumbnail.vue";
 defineProps<{ items: ActivitySummary[] }>();
 </script>
 <template>
@@ -9,6 +10,7 @@ defineProps<{ items: ActivitySummary[] }>();
     <table class="activity-table">
       <thead>
         <tr>
+          <th><span class="sr-only">缩略图</span></th>
           <th>运动</th>
           <th>日期</th>
           <th>距离</th>
@@ -20,6 +22,18 @@ defineProps<{ items: ActivitySummary[] }>();
       </thead>
       <tbody>
         <tr v-for="item in items" :key="item.id">
+          <td>
+            <RouterLink
+              :to="`/dashboard/activities/${item.id}`"
+              :aria-label="`查看${item.name}`"
+            >
+              <ActivityThumbnail
+                :id="item.id"
+                :name="item.name"
+                :revision="item.synced_at"
+              />
+            </RouterLink>
+          </td>
           <td>
             <RouterLink
               :to="`/dashboard/activities/${item.id}`"

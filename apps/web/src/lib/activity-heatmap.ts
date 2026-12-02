@@ -1,4 +1,91 @@
-import type { ActivityHeatmapDay } from "../../../../packages/shared/src";
+import type {
+  ActivityHeatmap,
+  ActivityHeatmapDay,
+  HeatmapSportCategory,
+  SportGroup,
+} from "../../../../packages/shared/src";
+
+export function filterActivityHeatmap(
+  data: ActivityHeatmap,
+  sport: string,
+  sportGroup?: SportGroup,
+): ActivityHeatmap {
+  if ((!sport && (!sportGroup || sportGroup === "all")) || !data.sportDays)
+    return data;
+  const dates = new Map<
+    string,
+    Map<HeatmapSportCategory, ActivityHeatmapDay>
+  >();
+  for (const day of data.sportDays) {
+    if (sport && day.sport !== sport) continue;
+    if (sportGroup && sportGroup !== "all" && day.sportGroup !== sportGroup)
+      continue;
+    const category = day.sportCategory || "other";
+    const categories = dates.get(day.date) || new Map();
+    dates.set(day.date, categories);
+    const current = categories.get(category);
+    categories.set(category, {
+      date: day.date,
+      sportCategory: category,
+      count: (current?.count || 0) + day.count,
+      raceCount: (current?.raceCount || 0) + day.raceCount,
+      distanceM: sumNullable(current?.distanceM, day.distanceM),
+      durationSeconds: sumNullable(
+        current?.durationSeconds,
+        day.durationSeconds,
+      ),
+    });
+  }
+  const days = [...dates.values()].map((categories) => {
+    const ranked = [...categories.values()].sort(
+      (a, b) =>
+        (b.durationSeconds || 0) - (a.durationSeconds || 0) ||
+        b.count - a.count ||
+        a.sportCategory!.localeCompare(b.sportCategory!),
+    );
+    return ranked.reduce<ActivityHeatmapDay>(
+      (total, day) => ({
+        ...total,
+        count: total.count + day.count,
+        raceCount: total.raceCount + day.raceCount,
+        distanceM: sumNullable(total.distanceM, day.distanceM),
+        durationSeconds: sumNullable(
+          total.durationSeconds,
+          day.durationSeconds,
+        ),
+      }),
+      {
+        date: ranked[0].date,
+        count: 0,
+        raceCount: 0,
+        distanceM: null,
+        durationSeconds: null,
+        sportCategory: ranked[0].sportCategory,
+        sportCategories: ranked.map((day) => day.sportCategory!),
+      },
+    );
+  });
+  return {
+    ...data,
+    days,
+    // Exact sport filters use the filtered day totals rather than all running totals.
+    summary: sport
+      ? undefined
+      : sportGroup === "running"
+        ? data.summary
+        : data.summary && {
+            runningCount: 0,
+            runningDistanceM: 0,
+            ...("averagePaceSecondsPerKm" in data.summary
+              ? { averagePaceSecondsPerKm: null }
+              : {}),
+          },
+  };
+}
+
+function sumNullable(a: number | null | undefined, b: number | null) {
+  return a == null && b === null ? null : (a || 0) + (b || 0);
+}
 
 const DAY_MS = 86_400_000;
 export function activityDayDescription(

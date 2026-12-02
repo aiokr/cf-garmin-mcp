@@ -4,7 +4,7 @@ import type { Env } from "../env";
 import type { Connection } from "../durable-objects/garmin-auth";
 import type { Activity } from "../providers/garmin/mapper";
 import { ServiceError } from "../lib/errors";
-import { parseFit } from "./fit";
+import { parseActivityFile } from "./activity-file";
 import { sha256, base64, unbase64 } from "../lib/crypto";
 import { dateInZone, daysBetween } from "./sync";
 import { activityHeatmapRange } from "../../../../packages/shared/src";
@@ -15,7 +15,11 @@ import type {
   HeatmapSportCategory,
 } from "../../../../packages/shared/src";
 
-import { heatmapSportCategory, sportGroupClause } from "./sport-groups";
+import {
+  heatmapSportCategory,
+  sportGroupClause,
+  sportGroupExpression,
+} from "./sport-groups";
 
 export const dateSchema = z
   .string()
@@ -67,7 +71,7 @@ export async function activityHeatmap(
 ): Promise<ActivityHeatmap> {
   const range = activityHeatmapRange(year, today);
   const queryEnd = range.end < today ? range.end : today;
-  const [days, years] = await Promise.all([
+  const [days, years, sportDays] = await Promise.all([
     env.DB.prepare(
       `WITH daily_sports AS (
        SELECT a.local_date AS date, ${heatmapSportCategory} AS sportCategory, COUNT(*) AS count,
@@ -98,6 +102,19 @@ export async function activityHeatmap(
     )
       .bind(userId, today, sport, sport)
       .all<{ year: number }>(),
+    env.DB.prepare(
+      `SELECT a.local_date AS date, a.sport_type AS sport,
+        ${sportGroupExpression} AS sportGroup, ${heatmapSportCategory} AS sportCategory,
+        COUNT(*) AS count, SUM(a.distance_m) AS distanceM,
+        SUM(a.duration_s) AS durationSeconds,
+        SUM(CASE WHEN lower(a.eventType)='race' THEN 1 ELSE 0 END) AS raceCount
+       FROM activities a JOIN provider_connections c ON c.id=a.connection_id
+       WHERE c.user_id=? AND a.local_date BETWEEN ? AND ?
+         AND (? IS NULL OR a.sport_type=?) AND ${sportGroupClause(sportGroup)}
+       GROUP BY a.local_date, a.sport_type ORDER BY a.local_date, a.sport_type`,
+    )
+      .bind(userId, range.start, queryEnd, sport, sport)
+      .all<NonNullable<ActivityHeatmap["sportDays"]>[number]>(),
   ]);
   return {
     year,
@@ -116,6 +133,7 @@ export async function activityHeatmap(
         sportCategoriesJson,
       ) as HeatmapSportCategory[],
     })),
+    sportDays: sportDays.results,
   };
 }
 export async function activityPage(
@@ -251,6 +269,7 @@ export async function getActivityFile(
       r2_key: string;
       sha256: string;
       size_bytes: number;
+      format: "fit" | "gpx";
     }>();
   if (!file) throw new ServiceError("ACTIVITY_FILE_UNAVAILABLE", 404);
   const object = await env.FIT_BUCKET.get(file.r2_key);
@@ -277,7 +296,7 @@ export async function activityDetails(
   maxPoints = 2000,
 ) {
   const { bytes } = await getActivityFile(env, userId, id);
-  return parseFit(bytes, maxPoints);
+  return parseActivityFile(bytes, maxPoints);
 }
 async function latestVo2max(
   env: Env,

@@ -10,31 +10,61 @@ import {
 import { Button } from "base-ui-vue";
 import type {
   PublicActivity,
-  PublicVisibility,
   ActivityHeatmap as HeatmapData,
   PublicOverview,
   SportGroup,
 } from "../../../../packages/shared/src";
 import { api } from "../api";
 import ActivityHeatmap from "../components/ActivityHeatmap.vue";
+import AnimatedNumber from "../components/AnimatedNumber.vue";
+import ActivityThumbnail from "../components/ActivityThumbnail.vue";
+import { useSession } from "../stores/session";
 import Icon from "../components/Icon.vue";
-import {
-  compactDuration,
-  numeric,
-  pace,
-  sportName,
-  sportEmoji,
-} from "../lib/format";
+import { compactDuration, numeric } from "../lib/format";
 
 const sportGroups = [
-  { value: "all", label: "All", title: "activities" },
-  { value: "running", label: "Running", title: "running" },
-  { value: "swimming", label: "Swimming", title: "swimming" },
-  { value: "hiking", label: "Hiking", title: "hiking" },
-  { value: "cycling", label: "Cycling", title: "cycling" },
-  { value: "other", label: "Other", title: "other activities" },
+  { value: "all", label: "All", title: "activities", icon: "grid" },
+  {
+    value: "running",
+    label: "Running",
+    title: "running",
+    icon: "person-running",
+  },
+  {
+    value: "swimming",
+    label: "Swimming",
+    title: "swimming",
+    icon: "person-swimming",
+  },
+  { value: "hiking", label: "Hiking", title: "hiking", icon: "person-walking" },
+  {
+    value: "cycling",
+    label: "Cycling",
+    title: "cycling",
+    icon: "person-cycling",
+  },
+  {
+    value: "strength",
+    label: "Strength training",
+    title: "strength training",
+    icon: "biceps-flexed",
+  },
+  {
+    value: "other",
+    label: "Other",
+    title: "other activities",
+    icon: "hand-fist",
+  },
 ] as const;
-const sportGroup = ref<SportGroup>("running");
+const sportGroup = ref<SportGroup>("all");
+const session = useSession();
+const overviewAccent = computed(() =>
+  sportGroup.value === "all"
+    ? undefined
+    : sportGroup.value === "hiking"
+      ? "var(--hiking-600)"
+      : `var(--heatmap-${sportGroup.value}-2)`,
+);
 const sportTitle = computed(
   () => sportGroups.find((group) => group.value === sportGroup.value)!.title,
 );
@@ -44,9 +74,22 @@ const today = new Date().toLocaleDateString("en-CA", {
 const items = ref<PublicActivity[]>([]);
 const heatmapData = ref<HeatmapData | null>(null);
 const overview = ref<PublicOverview | null>(null);
+const overviewLoading = ref(true);
+const heatmapLoading = ref(true);
+const heroMetric = computed(() => {
+  const strength = sportGroup.value === "strength";
+  const value = strength
+    ? overview.value?.totals.durationSeconds
+    : overview.value?.totals.distanceM;
+  return {
+    value: (value ?? 0) / (strength ? 60 : 1000),
+    unit: strength ? "min" : "km",
+    caption: strength ? "All-time duration" : "All-time distance",
+  };
+});
 const overviewError = ref("");
 const currentStreak = computed(() => {
-  if (!overview.value) return "—";
+  if (!overview.value) return 0;
   const current = overview.value.weeks.at(-1);
   const previous = overview.value.weeks.at(-2);
   return current?.active
@@ -56,16 +99,21 @@ const currentStreak = computed(() => {
       : 0;
 });
 const statFields = [
-  { key: "count", label: "SESSIONS" },
-  { key: "distanceM", label: "KILOMETRES" },
-  { key: "durationSeconds", label: "HOURS" },
+  { key: "distanceM", label: "Distance" },
+  { key: "count", label: "Activities" },
+  { key: "durationSeconds", label: "Duration" },
 ] as const;
+const monthLabel =
+  new Intl.DateTimeFormat("en", {
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(`${today}T00:00:00Z`)) + ` / ${today.slice(0, 4)}`;
 function statValue(
   key: (typeof statFields)[number]["key"],
   value: number | null | undefined,
 ) {
   if (key === "durationSeconds")
-    return numeric(value == null ? null : Math.round(value / 3600));
+    return value == null ? "—" : compactDuration(value).replace(/ 0m$/, "");
   return numeric(
     key === "distanceM" && value != null ? value / 1000 : value,
     key === "distanceM" ? 1 : 0,
@@ -77,6 +125,7 @@ function changeLabel(value: number | null | undefined) {
 let overviewRequestId = 0;
 async function loadOverview() {
   const id = ++overviewRequestId;
+  overviewLoading.value = true;
   overview.value = null;
   overviewError.value = "";
   try {
@@ -88,6 +137,8 @@ async function loadOverview() {
     if (id !== overviewRequestId) return;
     overviewError.value =
       "Unable to load activity statistics. Please try again.";
+  } finally {
+    if (id === overviewRequestId) overviewLoading.value = false;
   }
 }
 const bestDistances = [
@@ -113,60 +164,38 @@ function recordTime(seconds: number | null | undefined) {
     ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
     : `${m}:${String(s).padStart(2, "0")}`;
 }
-const visibility = ref<PublicVisibility>({
-  publishPace: false,
-  publishHeartRate: false,
-});
-const columns = computed(
-  () =>
-    `minmax(0, 2fr) 40px repeat(${2 + Number(visibility.value.publishPace) + Number(visibility.value.publishHeartRate)}, minmax(60px, 1fr))`,
-);
-const cursor = ref<string | null>(null);
-const page = ref(0);
-const totalPages = ref(0);
-const requestedPage = ref(0);
-const pageCursors = ref<(string | null)[]>([null]);
+const currentYear = Number(today.slice(0, 4));
+const activityYear = ref(currentYear);
+const firstYear = ref(currentYear);
+const requestedYear = ref(currentYear);
 const listHeading = ref<HTMLElement | null>(null);
 const loading = ref(false);
 const error = ref("");
 let controller: AbortController | undefined;
 
-async function load(targetPage = page.value) {
-  const pageCursor =
-    targetPage === page.value + 1
-      ? cursor.value
-      : pageCursors.value[targetPage];
-  if (targetPage < 0 || (targetPage > 0 && !pageCursor)) return;
+async function load(targetYear = activityYear.value) {
+  if (targetYear < 1970 || targetYear > currentYear) return;
   controller?.abort();
   const request = new AbortController();
   controller = request;
   loading.value = true;
   error.value = "";
-  requestedPage.value = targetPage;
-  const query = new URLSearchParams();
-  query.set("sportGroup", sportGroup.value);
-  if (pageCursor) query.set("cursor", pageCursor);
+  requestedYear.value = targetYear;
+  const query = new URLSearchParams({
+    sportGroup: sportGroup.value,
+    year: String(targetYear),
+  });
   try {
     const data = await api<{
       items: PublicActivity[];
-      nextCursor: string | null;
-      visibility: PublicVisibility;
-      totalPages: number;
+      firstYear: number;
     }>(`/api/public/activities?${query}`, { signal: request.signal });
     if (request.signal.aborted) return;
-    if (targetPage > 0 && targetPage >= data.totalPages) {
-      await load(0);
-      return;
-    }
-    totalPages.value = data.totalPages;
-    visibility.value = data.visibility;
+    firstYear.value = data.firstYear;
     items.value = data.items;
-    cursor.value = data.nextCursor;
-    pageCursors.value[targetPage] = pageCursor ?? null;
-    pageCursors.value.splice(targetPage + 1);
-    const changedPage = page.value !== targetPage;
-    page.value = targetPage;
-    if (changedPage) {
+    const changedYear = activityYear.value !== targetYear;
+    activityYear.value = targetYear;
+    if (changedYear) {
       await nextTick();
       listHeading.value?.focus({ preventScroll: true });
       listHeading.value?.scrollIntoView({ block: "start" });
@@ -178,130 +207,169 @@ async function load(targetPage = page.value) {
     if (controller === request) loading.value = false;
   }
 }
-function speedLabel(item: PublicActivity) {
-  if (
-    [
-      "running",
-      "street_running",
-      "treadmill_running",
-      "walking",
-      "hiking",
-    ].includes(item.sport_type)
-  )
-    return pace(item.avg_speed_mps ?? null);
-  return "—";
-}
 onMounted(() => {
   void load();
   void loadOverview();
 });
 watch(sportGroup, () => {
-  cursor.value = null;
-  page.value = 0;
-  totalPages.value = 0;
-  pageCursors.value = [null];
   items.value = [];
-  heatmapData.value = null;
-  void load(0);
+  void load();
   void loadOverview();
 });
 onBeforeUnmount(() => controller?.abort());
 </script>
 
 <template>
-  <div
-    class="public-home"
-    :style="{ '--record-columns': columns }"
-    :class="{ 'has-heart-rate': visibility.publishHeartRate }"
-  >
+  <div class="public-home" :style="{ '--overview-accent': overviewAccent }">
     <div
       class="public-sport-filter"
       role="group"
       aria-label="Activity type filter"
     >
-      <Button
-        v-for="group in sportGroups"
-        :key="group.value"
-        type="button"
-        class="sport-filter-button"
-        :aria-pressed="sportGroup === group.value"
-        @click="sportGroup = group.value"
-        >{{ group.label }}</Button
-      >
+      <div class="sport-filter-options">
+        <Button
+          v-for="group in sportGroups"
+          :key="group.value"
+          type="button"
+          class="sport-filter-button"
+          :data-sport="group.value"
+          :aria-label="group.label"
+          :title="group.label"
+          :aria-pressed="sportGroup === group.value"
+          @click="sportGroup = group.value"
+        >
+          <span
+            class="sport-filter-edge sport-filter-edge-start"
+            aria-hidden="true"
+          />
+          <span class="sport-filter-content">
+            <span class="sport-filter-foreground">
+              <Icon :name="group.icon" :size="18" />
+              <span class="sport-filter-label" aria-hidden="true">{{
+                group.label
+              }}</span>
+            </span>
+          </span>
+          <span
+            class="sport-filter-edge sport-filter-edge-end"
+            aria-hidden="true"
+          />
+        </Button>
+      </div>
     </div>
     <section
       class="panel public-stats"
-      :class="{ 'without-records': sportGroup !== 'running' }"
+      :aria-busy="overviewLoading"
       aria-label="Activity statistics and personal records"
     >
-      <article class="stat-card">
-        <h2>All-time {{ sportTitle }}</h2>
-        <dl>
-          <div v-for="field in statFields" :key="field.key">
-            <dt>{{ field.label }}</dt>
+      <article class="distance-overview" :aria-label="`All-time ${sportTitle}`">
+        <h2 class="distance-caption">{{ heroMetric.caption }}</h2>
+        <div class="distance-hero">
+          <div class="distance-total">
+            <strong
+              ><AnimatedNumber
+                :value="heroMetric.value"
+                :loading="overviewLoading"
+                :format="
+                  (value) =>
+                    value.toLocaleString('zh-CN', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })
+                "
+            /></strong>
+            <span>{{ heroMetric.unit }}</span>
+          </div>
+          <div class="distance-stripes" aria-hidden="true"><i /><i /><i /></div>
+        </div>
+        <dl class="distance-details">
+          <div>
+            <dt>Activities</dt>
             <dd>
-              <strong>{{
-                statValue(field.key, overview?.totals[field.key])
-              }}</strong>
+              <AnimatedNumber
+                :value="overview?.totals.count"
+                :loading="overviewLoading"
+              />
+            </dd>
+          </div>
+          <div>
+            <dt>Duration</dt>
+            <dd>
+              <AnimatedNumber
+                :value="overview?.totals.durationSeconds"
+                :loading="overviewLoading"
+                :format="(value) => statValue('durationSeconds', value)"
+              />
+            </dd>
+          </div>
+          <div>
+            <dt>Week streak</dt>
+            <dd>
+              <AnimatedNumber
+                :value="currentStreak"
+                :loading="overviewLoading"
+              />
             </dd>
           </div>
         </dl>
       </article>
-      <article class="stat-card">
-        <h2>This month</h2>
+      <article class="month-overview">
+        <div class="month-heading">
+          <h2>{{ monthLabel }}</h2>
+        </div>
         <dl>
           <div v-for="field in statFields" :key="field.key">
-            <dt>
-              <small
-                class="month-change"
-                title="Compared with the previous full calendar month. A percentage is unavailable when the previous month was zero and this month is nonzero."
-                >vs last month
-                {{ changeLabel(overview?.changes[field.key]) }}</small
-              >
+            <dt
+              :title="`Compared with the previous full calendar month: ${changeLabel(overview?.changes[field.key])}`"
+            >
               {{ field.label }}
             </dt>
             <dd>
-              <strong>{{
-                statValue(field.key, overview?.month[field.key])
-              }}</strong>
+              <strong
+                ><AnimatedNumber
+                  :value="overview?.month[field.key]"
+                  :loading="overviewLoading"
+                  :format="(value) => statValue(field.key, value)"
+                /><small v-if="field.key === 'distanceM'"> km</small></strong
+              >
             </dd>
           </div>
         </dl>
       </article>
-      <article v-if="sportGroup === 'running'" class="records-card">
-        <h2>Personal bests</h2>
-        <dl>
-          <template
-            v-for="distance in heatmapData?.runningRecords?.fastestTimes
-              ? bestDistances
-              : []"
-            :key="distance.key"
-            ><div>
-              <dt>{{ distance.label }}</dt>
-              <dd>
-                {{
-                  recordTime(
-                    heatmapData?.runningRecords?.fastestTimes?.[distance.key],
-                  )
-                }}
-              </dd>
-            </div></template
-          >
-          <div>
-            <dt>Longest run</dt>
+    </section>
+    <section
+      v-if="sportGroup === 'running'"
+      class="records-card"
+      aria-labelledby="personal-bests-title"
+    >
+      <h2 id="personal-bests-title">Personal bests</h2>
+      <dl>
+        <template v-for="distance in bestDistances" :key="distance.key"
+          ><div>
+            <dt>{{ distance.label }}</dt>
             <dd>
               {{
-                numeric(
-                  heatmapData?.runningRecords?.longestDistanceM == null
-                    ? null
-                    : heatmapData.runningRecords.longestDistanceM / 1000,
-                  2,
+                recordTime(
+                  heatmapData?.runningRecords?.fastestTimes?.[distance.key],
                 )
-              }}<small> km</small>
+              }}
             </dd>
-          </div>
-        </dl>
-      </article>
+          </div></template
+        >
+        <div>
+          <dt>Longest run</dt>
+          <dd>
+            {{
+              numeric(
+                heatmapData?.runningRecords?.longestDistanceM == null
+                  ? null
+                  : heatmapData.runningRecords.longestDistanceM / 1000,
+                2,
+              )
+            }}<small> km</small>
+          </dd>
+        </div>
+      </dl>
     </section>
     <p v-if="overviewError" class="overview-error" role="alert">
       {{ overviewError }}
@@ -316,16 +384,20 @@ onBeforeUnmount(() => controller?.abort());
       locale="en"
       :show-summary="false"
       @data-change="heatmapData = $event"
+      @loading-change="heatmapLoading = $event"
     >
       <template #legend-end>
         <span class="public-streak"
-          >{{ currentStreak }}-week activity streak</span
+          ><AnimatedNumber
+            :value="currentStreak"
+            :loading="overviewLoading || heatmapLoading"
+          />-week activity streak</span
         >
       </template>
     </ActivityHeatmap>
 
     <section
-      class="panel public-activities"
+      class="public-activities"
       aria-labelledby="public-activities-title"
       :aria-busy="loading"
     >
@@ -335,52 +407,43 @@ onBeforeUnmount(() => controller?.abort());
         </h2>
       </div>
       <div v-if="items.length" class="public-records">
-        <div class="public-record-labels" aria-hidden="true">
-          <span>Activity / Date</span><span>Type</span><span>Distance</span
-          ><span>Duration</span><span v-if="visibility.publishPace">Pace</span
-          ><span v-if="visibility.publishHeartRate">Heart rate</span>
-        </div>
         <ul>
           <li v-for="item in items" :key="item.id" class="public-record">
-            <div class="public-record-name">
-              <div class="public-record-text">
-                <div class="public-record-title">
-                  <strong :title="item.name">{{ item.name }}</strong>
-                  <span
-                    v-if="item.eventType?.toLowerCase() === 'race'"
-                    class="race-badge"
-                    >Race</span
-                  >
-                </div>
-                <time :datetime="item.local_date">{{ item.local_date }}</time>
-              </div>
+            <div v-if="session.owner" class="public-track-preview">
+              <ActivityThumbnail
+                :id="item.id"
+                :name="item.name"
+                :revision="item.thumbnailRevision ?? item.local_date"
+              />
             </div>
-            <div class="public-type">
+            <div v-else class="public-track-preview">
+              <ActivityThumbnail
+                v-if="item.thumbnailUrl"
+                :id="item.id"
+                :name="item.name"
+                :src="item.thumbnailUrl"
+              />
               <span
+                v-else
+                class="public-track-private"
                 role="img"
-                :aria-label="sportName(item.sport_type, 'en')"
-                :title="sportName(item.sport_type, 'en')"
-                >{{ sportEmoji(item.sport_type) }}</span
-              >
+                aria-label="Activity visualization is private"
+                ><Icon name="activity" :size="36"
+              /></span>
             </div>
-            <div class="public-distance">
-              <strong>{{
-                numeric(
-                  item.distance_m === null ? null : item.distance_m / 1000,
-                  2,
-                )
-              }}</strong><small> km</small>
-            </div>
-            <div class="public-duration">
-              <span class="sr-only">Duration </span
-              >{{ compactDuration(item.duration_s) }}
-            </div>
-            <div v-if="visibility.publishPace" class="public-speed">
-              <span class="sr-only">Pace </span>{{ speedLabel(item) }}
-            </div>
-            <div v-if="visibility.publishHeartRate" class="public-heart-rate">
-              <span class="sr-only">Average heart rate </span
-              >{{ numeric(item.avg_hr) }}<small> bpm</small>
+            <time class="public-record-date" :datetime="item.local_date">{{
+              item.local_date.slice(2).replaceAll("-", ".")
+            }}</time>
+            <div class="public-record-metrics">
+              <span class="public-distance">
+                <span class="sr-only">Distance </span>
+                <strong>{{
+                  numeric(
+                    item.distance_m === null ? null : item.distance_m / 1000,
+                    2,
+                  )
+                }}</strong><small> km</small>
+              </span>
             </div>
           </li>
         </ul>
@@ -390,31 +453,27 @@ onBeforeUnmount(() => controller?.abort());
       </p>
       <div v-else-if="error" class="public-message" role="alert">
         <p>{{ error }}</p>
-        <Button class="button secondary" @click="load(requestedPage)"
+        <Button class="button secondary" @click="load(requestedYear)"
           >Retry</Button
         >
       </div>
       <div v-else-if="!items.length" class="public-empty" role="status">
         <Icon name="activity" :size="28" />
-        <p>No activities yet</p>
+        <p>No activities in {{ activityYear }}</p>
       </div>
-      <nav
-        v-if="items.length || page > 0"
-        class="public-pagination"
-        aria-label="Activity pages"
-      >
+      <nav class="public-pagination" aria-label="Activity years">
         <Button
           class="button secondary"
-          :disabled="loading || page === 0"
-          @click="load(page - 1)"
-          >Previous</Button
+          :disabled="loading || activityYear <= firstYear"
+          @click="load(activityYear - 1)"
+          >Previous year</Button
         >
-        <span aria-live="polite">Page {{ page + 1 }} of {{ totalPages }}</span>
+        <span aria-live="polite">{{ activityYear }}</span>
         <Button
           class="button secondary"
-          :disabled="loading || !cursor"
-          @click="load(page + 1)"
-          >Next</Button
+          :disabled="loading || activityYear >= currentYear"
+          @click="load(activityYear + 1)"
+          >Next year</Button
         >
       </nav>
     </section>
@@ -427,156 +486,321 @@ onBeforeUnmount(() => controller?.abort());
   margin: 0 auto;
   padding: 0 28px 64px;
 }
+.distance-caption,
+.records-card h2,
+.public-list-heading h2,
+.public-heatmap :deep(.heatmap-heading h2) {
+  position: relative;
+  padding-left: 16px;
+}
+.distance-caption::before,
+.records-card h2::before,
+.public-list-heading h2::before,
+.public-heatmap :deep(.heatmap-heading h2)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 6px;
+  height: 1lh;
+  background-color: var(--overview-accent, #74859f);
+  transform: skewX(-12deg);
+  transition: background-color 260ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .distance-caption::before,
+  .records-card h2::before,
+  .public-list-heading h2::before,
+  .public-heatmap :deep(.heatmap-heading h2)::before {
+    transition: none;
+  }
+}
 .public-sport-filter {
+  width: 100%;
+  overflow-x: auto;
+  margin-bottom: 20px;
+  padding: 4px;
+  scrollbar-width: none;
+}
+.sport-filter-options {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 4px;
-  margin-bottom: 24px;
+  gap: 0;
+  width: max-content;
+  margin-left: auto;
 }
 .sport-filter-button {
+  --filter-background: var(--heatmap-other-2);
+  --filter-duration: 260ms;
+  display: flex;
+  flex-shrink: 0;
+  align-items: stretch;
+  min-width: 0;
   height: 32px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
-  color: var(--text-2);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: #fff;
   font-size: 11px;
+  background: var(--filter-background);
+  transform: skewX(-12deg);
+}
+.sport-filter-content {
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
   background: transparent;
+  transition:
+    background-color var(--filter-duration) ease,
+    color var(--filter-duration) ease;
+}
+.sport-filter-foreground {
+  display: flex;
+  align-items: center;
+  transform: skewX(12deg);
+}
+.sport-filter-foreground :deep(svg) {
+  flex-shrink: 0;
+}
+.sport-filter-label {
+  max-width: 0;
+  margin-left: 0;
+  overflow: hidden;
+  opacity: 0;
+  white-space: nowrap;
+  transition:
+    max-width var(--filter-duration) ease,
+    margin-left var(--filter-duration) ease,
+    opacity var(--filter-duration) ease;
+}
+.sport-filter-edge {
+  flex: 0 0 0;
+  transition: flex-basis var(--filter-duration) ease;
+}
+.sport-filter-button + .sport-filter-button {
+  margin-left: -1px;
+}
+.sport-filter-button[data-sport="all"] {
+  --filter-background: #74859f;
+}
+.sport-filter-button[data-sport="running"] {
+  --filter-background: var(--heatmap-running-2);
+}
+.sport-filter-button[data-sport="swimming"] {
+  --filter-background: var(--heatmap-swimming-2);
+}
+.sport-filter-button[data-sport="cycling"] {
+  --filter-background: var(--heatmap-cycling-2);
+}
+.sport-filter-button[data-sport="hiking"] {
+  --filter-background: var(--hiking-600);
+}
+.sport-filter-button[data-sport="strength"] {
+  --filter-background: var(--heatmap-strength-2);
 }
 .sport-filter-button:hover {
-  background: var(--list-hover);
+  opacity: 0.88;
 }
 .sport-filter-button[aria-pressed="true"] {
-  border-color: var(--border-1);
-  background: var(--input);
+  font-weight: 600;
+}
+.sport-filter-button[aria-pressed="true"] .sport-filter-content {
+  background: var(--background-1);
   color: var(--text-1);
 }
-.public-stats.without-records {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.sport-filter-button[aria-pressed="true"] .sport-filter-edge-start {
+  flex-basis: 8px;
+}
+.sport-filter-button[aria-pressed="true"] .sport-filter-edge-end {
+  flex-basis: 22px;
+}
+.sport-filter-button[aria-pressed="true"] .sport-filter-label {
+  max-width: 110px;
+  margin-left: 7px;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sport-filter-button {
+    --filter-duration: 0ms;
+  }
 }
 .public-heatmap {
   position: relative;
+  width: 100%;
+  max-width: 960px;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
   margin-bottom: 24px;
 }
 .public-stats {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(210px, 1.25fr);
+  gap: 16px;
   margin-bottom: 24px;
+  padding: clamp(20px, 3.5vw, 36px) 0 16px;
+  border: 0;
+  border-radius: 0;
 }
-.public-stats > article {
-  position: relative;
-}
-.public-stats > article + article::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 36px;
-  bottom: 36px;
-  width: 1px;
-  background: var(--border-1);
-}
-.stat-card {
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
+.distance-overview {
   min-width: 0;
 }
-.stat-card h2,
-.records-card h2 {
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 400;
+.distance-hero {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin: 6px 0 0;
 }
-.stat-card dl {
-  display: grid;
-  gap: 12px;
-  margin: 16px 0 0;
+.distance-total {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: clamp(12px, 3vw, 32px);
+  min-width: 0;
 }
-.stat-card dl > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: end;
-}
-.stat-card dt {
-  grid-column: 2;
-  grid-row: 1;
-  font-size: 10px;
-  letter-spacing: 0.03em;
-  color: var(--text-2);
-  text-align: right;
-  padding-bottom: 4px;
-}
-.stat-card dd {
-  grid-column: 1;
-  grid-row: 1;
-  margin: 0;
+.distance-total strong {
+  color: var(--text-1);
+  font-size: clamp(48px, 11vw, 128px);
+  font-weight: 900;
+  font-style: italic;
+  line-height: 1;
+  letter-spacing: -0.065em;
   font-variant-numeric: tabular-nums;
-  text-align: left;
+  overflow-wrap: anywhere;
 }
-.month-change {
-  display: block;
-  font-size: 9px;
+.distance-total strong :deep(.animated-number) {
+  font-family: "Arial Black", Arial, sans-serif;
+}
+.distance-total > span {
+  color: var(--overview-accent, var(--text-1));
+  font-size: clamp(20px, 4vw, 44px);
+  font-weight: 800;
+  font-style: italic;
+  text-transform: uppercase;
+  transition: color 260ms ease;
+}
+.distance-stripes {
+  display: flex;
+  align-self: stretch;
+  flex-shrink: 0;
+  gap: 10px;
+  width: clamp(64px, 16vw, 170px);
+  padding: 0 14px;
+}
+.distance-stripes i {
+  flex: 1;
+  background: var(--overview-accent, var(--stripe-color));
+  transform: skewX(-17deg);
+  transition: background-color 260ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .distance-total > span,
+  .distance-stripes i {
+    transition: none;
+  }
+}
+.distance-stripes i:nth-child(1) {
+  --stripe-color: var(--heatmap-running-2);
+}
+.distance-stripes i:nth-child(2) {
+  --stripe-color: var(--heatmap-swimming-2);
+}
+.distance-stripes i:nth-child(3) {
+  --stripe-color: var(--heatmap-strength-2);
+}
+.distance-details,
+.month-overview dl,
+.records-card dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+}
+.distance-details {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-1);
+}
+.distance-details > div,
+.month-overview dl > div,
+.records-card dl > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+.distance-details dt,
+.month-overview dt,
+.records-card dt {
   color: var(--text-2);
-  margin-bottom: 2px;
-  letter-spacing: normal;
+  font-size: 11px;
+}
+.distance-details dt,
+.month-overview dt,
+.records-card dt {
+  text-transform: uppercase;
+}
+.distance-details dd,
+.month-overview dd,
+.records-card dd {
+  margin: 0;
+  color: var(--text-1);
+  font-size: clamp(18px, 2.6vw, 26px);
+  font-weight: 700;
+  font-style: italic;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.month-overview {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-1);
+}
+.month-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  text-transform: uppercase;
+}
+.month-heading h2 {
+  font-size: 13px;
+  font-weight: 700;
+}
+.month-overview strong {
+  font-size: inherit;
+  font-weight: inherit;
+}
+.month-overview small {
+  font-size: 0.8em;
 }
 .overview-error {
   font-size: 12px;
   color: var(--text-2);
   margin-bottom: 24px;
 }
-.stat-card strong {
-  font-size: 32px;
-  font-weight: 700;
-  font-style: italic;
-  line-height: 1.2;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
 .records-card small {
-  font-size: 10px;
-  color: var(--text-2);
+  font-size: 0.8em;
 }
 .records-card {
-  padding: 16px;
-  grid-column: -2 / -1;
+  margin-bottom: 24px;
   min-width: 0;
 }
-.records-card h2 {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
 .records-card dl {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px 8px;
-  margin-top: 16px;
-}
-.records-card dt {
-  font-size: 10px;
-  line-height: 14px;
-  color: var(--text-2);
+  margin-top: 8px;
 }
 .records-card dd {
-  margin: 3px 0 0;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .public-heatmap :deep(.heatmap-plot) {
-  margin-top: 16px;
-  margin-right: 100px;
+  margin: 8px 0 0;
 }
 .public-heatmap :deep(.heatmap-heading) {
   padding-right: 100px;
 }
 .public-heatmap :deep(.heatmap-years) {
   position: absolute;
-  top: 15px;
-  right: 15px;
+  top: 4px;
+  right: calc((100% - 100cqw) / 2);
   bottom: 60px;
   width: 68px;
   flex-direction: column;
@@ -596,39 +820,29 @@ onBeforeUnmount(() => controller?.abort());
   line-height: 12px;
   text-align: right;
 }
-@media (max-width: 900px) {
-  .public-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .records-card {
-    grid-column: 1 / -1;
-  }
-  .public-stats > article:nth-child(3)::before {
-    display: none;
-  }
-}
 @media (max-width: 600px) {
-  .public-stats,
-  .public-stats.without-records {
-    grid-template-columns: minmax(0, 1fr);
+  .distance-hero {
+    gap: 14px;
   }
-  .public-stats > article + article::before {
-    top: 0;
-    bottom: auto;
-    left: 36px;
-    right: 36px;
-    width: auto;
-    height: 1px;
+  .distance-stripes {
+    gap: 5px;
+    padding: 0 6px;
   }
-  .public-stats > article:nth-child(3)::before {
-    display: block;
+  .distance-details,
+  .month-overview dl,
+  .records-card dl {
+    gap: 10px;
+  }
+  .distance-details dt,
+  .month-overview dt,
+  .records-card dt {
+    font-size: 12px;
   }
 }
 .public-heatmap :deep(.heatmap-footer) {
   width: var(--heatmap-grid-width);
-  max-width: calc(100% - 124px);
-  margin-right: 100px;
-  margin-bottom: 24px;
+  max-width: 100%;
+  margin: 16px 0 24px;
 }
 .public-list-heading,
 .public-heatmap :deep(.heatmap-heading) {
@@ -645,19 +859,38 @@ onBeforeUnmount(() => controller?.abort());
   line-height: 24px;
   padding-top: 0;
 }
+.distance-caption,
+.records-card h2,
+.public-list-heading h2,
+.public-heatmap :deep(.heatmap-heading h2) {
+  color: var(--text-2);
+  font-size: clamp(11px, 1.8vw, 17px);
+  font-style: italic;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.public-heatmap :deep(.heatmap-heading) {
+  height: 32px;
+  padding: 4px 100px 4px 0;
+}
 .public-list-heading h2 {
   scroll-margin-top: 80px;
 }
 @media (max-width: 600px) {
   .public-heatmap :deep(.heatmap-heading) {
-    padding-right: 15px;
+    padding-right: 100px;
   }
   .public-heatmap :deep(.heatmap-plot) {
-    margin-right: 24px;
+    margin-right: 0;
   }
   .public-heatmap :deep(.heatmap-footer) {
-    max-width: calc(100% - 48px);
-    margin-right: 24px;
+    max-width: 100%;
+    margin-right: 0;
+  }
+  .public-heatmap :deep(.heatmap-year-select) {
+    position: absolute;
+    right: 0;
   }
 }
 .public-pagination {
@@ -665,8 +898,7 @@ onBeforeUnmount(() => controller?.abort());
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 8px;
-  padding: 16px 24px;
-  border-top: 1px solid var(--border-1);
+  padding: 16px 0;
   color: var(--text-2);
   font-size: 12px;
 }
@@ -681,87 +913,74 @@ onBeforeUnmount(() => controller?.abort());
 }
 @media (max-width: 600px) {
   .public-pagination {
-    padding: 16px;
+    padding: 16px 0;
   }
 }
-.public-record-labels,
-.public-record {
-  display: grid;
-  grid-template-columns: var(--record-columns);
-  gap: 16px;
-  align-items: center;
+.public-activities {
+  margin-top: 24px;
 }
-.public-record-labels {
-  height: 32px;
-  padding: 0 24px;
-  line-height: 16px;
-  background: var(--background-2);
-  color: var(--text-2);
-  font-size: 11px;
+.public-activities .public-list-heading {
+  padding-inline: 0;
 }
 .public-records ul {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 14px 4px;
   list-style: none;
-  padding: 0;
+  padding: 4px 0 16px;
   margin: 0;
 }
 .public-record {
-  min-height: 56px;
-  padding: 8px 24px;
-  border-top: 1px solid var(--border-1);
-  font-size: 13px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
 }
-.public-record-name {
+.public-track-preview {
+  grid-column: 1 / -1;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  line-height: 18px;
-}
-.public-record-text {
-  min-width: 0;
   width: 100%;
-}
-.public-record-title {
-  display: flex;
+  aspect-ratio: 1;
   align-items: center;
-  min-width: 0;
-}
-.public-record-name strong {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-weight: 600;
-}
-.public-type {
-  font-size: 20px;
-  line-height: 1;
-}
-.public-record-name time {
-  display: block;
-  color: var(--text-2);
-  font-size: 11px;
-  margin-top: 2px;
-  line-height: 16px;
-}
-.race-badge {
-  flex-shrink: 0;
-  display: inline-block;
-  margin-left: 8px;
-  padding: 1px 5px;
-  border: 1px solid var(--accent-warm-300);
-  color: var(--accent-warm-500);
+  justify-content: center;
   border-radius: var(--radius);
-  font-size: 10px;
-  line-height: 14px;
+}
+.public-track-preview :deep(.activity-thumbnail) {
+  width: 100%;
+  height: 100%;
+}
+.public-track-private {
+  color: var(--text-3);
+  opacity: 0.45;
+}
+.public-record-date {
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.public-record-metrics {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  justify-content: center;
 }
 .public-distance strong {
-  font-size: 19px;
+  font-size: 12px;
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
-.public-distance small,
-.public-speed {
+.public-distance small {
   color: var(--text-2);
+}
+.public-distance small {
+  font-size: 12px;
 }
 .public-empty,
 .public-message {
@@ -774,46 +993,37 @@ onBeforeUnmount(() => controller?.abort());
   font-size: 13px;
   text-align: center;
 }
+@media (max-width: 760px) {
+  .public-records ul {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
 @media (max-width: 600px) {
   .public-home {
     padding: 0 20px 40px;
   }
-  .public-record-labels {
+  .sport-filter-label {
     display: none;
   }
-  .public-record {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas: "name type distance" "duration pace pace";
-    gap: 6px;
-    padding: 10px 16px;
+  .public-records ul {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px 8px;
   }
-  .public-record-name {
-    grid-area: name;
+  .public-activities {
+    width: 100%;
   }
-  .public-type {
-    grid-area: type;
+  .public-record-date {
+    font-size: 12px;
+    line-height: 14px;
   }
-  .public-distance {
-    grid-area: distance;
-    text-align: right;
+  .public-record-metrics {
+    font-size: 12px;
+    line-height: 14px;
   }
-  .public-duration {
-    grid-area: duration;
-    color: var(--text-2);
+  .public-distance strong {
     font-size: 12px;
   }
-  .has-heart-rate .public-record {
-    grid-template-areas: "name type distance" "duration pace heart";
-  }
-  .public-heart-rate {
-    grid-area: heart;
-    text-align: right;
-    font-size: 12px;
-    color: var(--text-2);
-  }
-  .public-speed {
-    grid-area: pace;
-    text-align: right;
+  .public-distance small {
     font-size: 12px;
   }
 }

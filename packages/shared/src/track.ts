@@ -162,7 +162,7 @@ export function displayTrack(segments: LngLat[][]): {
 }
 
 export type TrackDisplay = {
-  source: "Fit" | "DB" | null;
+  source: "Fit" | "GPX" | "DB" | null;
   status: "ready" | "no_gps" | "not_archived";
   segments: LngLat[][];
 };

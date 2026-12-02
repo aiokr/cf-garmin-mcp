@@ -3,7 +3,8 @@ import type { Connection } from "../durable-objects/garmin-auth";
 import { ServiceError, safeCode } from "../lib/errors";
 import { base64, unbase64 } from "../lib/crypto";
 import { getActivity, getActivityFile } from "./queries";
-import { parseFitRecords, buildFitDetails } from "./fit";
+import { buildFitDetails } from "./fit";
+import { parseActivityRecords } from "./activity-file";
 import { startSync } from "./sync";
 import {
   generateTrack,
@@ -21,7 +22,7 @@ import { decodeTrack } from "../../../../packages/shared/src";
 export { generateTrack, TRACK_GENERATOR_VERSION } from "./track-geometry";
 export type TrackRange = { start?: string; end?: string };
 const joins = `FROM activities a JOIN provider_connections c ON c.id=a.connection_id
-LEFT JOIN activity_files f ON f.activity_id=a.id AND f.format='fit'
+LEFT JOIN activity_files f ON f.activity_id=a.id AND f.format IN ('fit','gpx')
 LEFT JOIN activity_tracks t ON t.activity_id=a.id`;
 const state = `CASE WHEN f.status IS NULL OR f.status<>'ready' OR f.sha256 IS NULL THEN 'not_archived'
 WHEN t.activity_id IS NULL OR t.source_sha256<>f.sha256 OR t.generator_version<>${TRACK_GENERATOR_VERSION} THEN 'pending' ELSE t.status END`;
@@ -97,7 +98,8 @@ export async function loadActivityTrack(
     };
   const activity = await getActivity(env, userId, id);
   const { bytes, file } = await getActivityFile(env, userId, id);
-  const parsed = await parseFitRecords(bytes);
+  const sourceFormat = file.format === "gpx" ? "GPX" : "Fit";
+  const parsed = await parseActivityRecords(bytes);
   let geometry: TrackGeometry;
   try {
     geometry = generateTrack(parsed);
@@ -118,7 +120,7 @@ export async function loadActivityTrack(
     /* The requested FIT route remains usable if persistence needs a retry. */
   }
   const current = await env.DB.prepare(
-    "SELECT f.id FROM activity_files f JOIN activities a ON a.id=f.activity_id JOIN provider_connections c ON c.id=a.connection_id WHERE a.id=? AND c.user_id=? AND a.source_hash=? AND f.format='fit' AND f.status='ready' AND f.sha256=?",
+    "SELECT f.id FROM activity_files f JOIN activities a ON a.id=f.activity_id JOIN provider_connections c ON c.id=a.connection_id WHERE a.id=? AND c.user_id=? AND a.source_hash=? AND f.format IN ('fit','gpx') AND f.status='ready' AND f.sha256=?",
   )
     .bind(id, userId, activity.source_hash, file.sha256)
     .first();
@@ -126,15 +128,17 @@ export async function loadActivityTrack(
   if (geometry.status === "ready")
     return {
       status: "ready",
-      source: "Fit",
+      source: sourceFormat,
       segments: decodeTrack(geometry.segments!),
     };
   if (geometry.status === "no_gps")
-    return { status: "no_gps", source: "Fit", segments: [] };
+    return { status: "no_gps", source: sourceFormat, segments: [] };
+  if (file.format === "gpx")
+    throw new ServiceError(geometry.errorCode || "TRACK_LIMIT_EXCEEDED", 422);
   const raw = buildFitDetails(parsed).track;
   return raw.length >= 2
-    ? { status: "ready", source: "Fit", segments: [raw] }
-    : { status: "no_gps", source: "Fit", segments: [] };
+    ? { status: "ready", source: sourceFormat, segments: [raw] }
+    : { status: "no_gps", source: sourceFormat, segments: [] };
 }
 export async function trackPage(
   env: Env,
@@ -301,6 +305,10 @@ export function trackStatement(
     "FIT_INTEGRITY_FAILED",
     "FIT_RECORD_LIMIT",
     "FIT_TOO_LARGE",
+    "GPX_TOO_LARGE",
+    "GPX_RECORD_LIMIT",
+    "GPX_INTEGRITY_FAILED",
+    "GPX_NO_TRACK_POINTS",
   ].includes(result.errorCode || "");
   const now = new Date().toISOString();
   const retry =
@@ -368,7 +376,7 @@ export async function rebuildTrack(
   try {
     const { bytes, file } = await getActivityFile(env, userId, item.id);
     if (file.sha256 !== item.sha256) return { status: "skipped" };
-    result = generateTrack(await parseFitRecords(bytes));
+    result = generateTrack(await parseActivityRecords(bytes));
   } catch (error) {
     result = trackError(safeCode(error));
   }

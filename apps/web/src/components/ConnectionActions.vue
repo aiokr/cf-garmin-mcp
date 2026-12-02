@@ -92,7 +92,7 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", outside));
   padding: 4px;
   border-radius: var(--radius);
   background: var(--background-1);
-  box-shadow: 0 4px 20px rgb(0 0 0 / 14%);
+  box-shadow: 0 4px 20px color-mix(in srgb, var(--neutral-800) 14%, transparent);
 }
 .connection-menu-item {
   display: flex;

@@ -204,7 +204,12 @@ async function logout() {
       </main>
     </div>
   </div>
-  <main v-else id="main" tabindex="-1">
+  <main
+    v-else
+    id="main"
+    :class="{ 'public-page': route.path === '/' }"
+    tabindex="-1"
+  >
     <div v-if="route.path === '/'" class="public-toolbar">
       <span class="brand">{{ publicTitle }}</span>
       <div class="public-toolbar-actions">
@@ -213,10 +218,10 @@ async function logout() {
           class="icon-button public-dashboard-link"
           to="/dashboard"
         >
-          Dashboard
+          <span>Dashboard</span>
         </RouterLink>
         <button
-          class="icon-button"
+          class="icon-button public-theme-toggle"
           type="button"
           :aria-label="dark ? 'Switch to light theme' : 'Switch to dark theme'"
           @click="toggleTheme"
@@ -229,10 +234,14 @@ async function logout() {
   </main>
 </template>
 <style scoped>
+.public-page {
+  container-type: inline-size;
+}
 .public-toolbar {
-  max-width: 960px;
+  width: calc(100% - 112px);
+  max-width: 1200px;
   margin: 0 auto;
-  padding: 24px 28px;
+  padding: 24px 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -241,6 +250,36 @@ async function logout() {
   display: flex;
   align-items: center;
   gap: 12px;
+  padding: 0 4px;
+}
+.public-toolbar-actions .icon-button {
+  border: 0;
+  border-radius: 0;
+  background: var(--neutral-200);
+  color: var(--neutral-800);
+  transform: skewX(-12deg);
+  transition:
+    background-color 200ms ease,
+    color 200ms ease;
+}
+.public-toolbar-actions .icon-button:hover {
+  background: var(--neutral-600);
+  color: #fff;
+}
+[data-theme="dark"] .public-toolbar-actions .icon-button {
+  background: var(--neutral-700);
+  color: var(--neutral-100);
+}
+[data-theme="dark"] .public-toolbar-actions .icon-button:hover {
+  background: var(--neutral-600);
+  color: #fff;
+}
+.public-toolbar-actions .icon-button > span,
+.public-toolbar-actions .icon-button :deep(svg) {
+  transform: skewX(12deg);
+}
+.public-theme-toggle {
+  width: 38px;
 }
 .public-dashboard-link {
   width: auto;
@@ -248,9 +287,18 @@ async function logout() {
   font-size: 11px;
   font-weight: 550;
 }
+@media (max-width: 1000px) {
+  .public-toolbar {
+    width: 100%;
+    max-width: 960px;
+    padding-inline: 28px;
+  }
+}
 @media (max-width: 600px) {
   .public-toolbar {
     padding: 20px;
+    flex-wrap: wrap;
+    gap: 16px;
   }
 }
 </style>

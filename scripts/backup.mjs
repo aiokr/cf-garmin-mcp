@@ -2,7 +2,12 @@ import { mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { options, configuration, wrangler } from "./storage-common.mjs";
+import {
+  options,
+  configuration,
+  wrangler,
+  archiveExtension,
+} from "./storage-common.mjs";
 
 process.umask(0o077);
 const target = options();
@@ -31,7 +36,11 @@ for (const object of objects) {
     typeof object.r2_key !== "string"
   )
     throw new Error("Invalid file manifest");
-  const file = join(directory, "files", object.sha256 + ".fit");
+  const file = join(
+    directory,
+    "files",
+    object.sha256 + archiveExtension(object.r2_key),
+  );
   wrangler(
     ["r2", "object", "get", bucket + "/" + object.r2_key, "--file", file],
     target,

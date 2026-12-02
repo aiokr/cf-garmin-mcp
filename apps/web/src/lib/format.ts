@@ -27,6 +27,7 @@ export function compactDuration(seconds: number | null): string {
   return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
 }
 export function sportEmoji(type: string): string {
+  if (type.startsWith("stand_up_paddleboarding")) return "🏄";
   if (type.includes("running")) return "🏃";
   if (type.includes("swimming")) return "🏊";
   if (type.includes("cycling")) return "🚴";
