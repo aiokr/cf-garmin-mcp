@@ -23,7 +23,7 @@ export const router = createRouter({
     {
       path: "/dashboard/activities",
       component: () => import("../views/Activities.vue"),
-      meta: { title: "运动记录", eyebrow: "EVERY MOVE COUNTS" },
+      meta: { title: "运动记录", header: "custom", fullWidth: true },
     },
     {
       path: "/dashboard/health",
@@ -34,11 +34,6 @@ export const router = createRouter({
       path: "/dashboard/training",
       component: () => import("../views/Trends.vue"),
       meta: { title: "训练状态", eyebrow: "FIND YOUR RHYTHM" },
-    },
-    {
-      path: "/dashboard/activities/routes",
-      component: () => import("../views/Routes.vue"),
-      meta: { title: "路线总览", eyebrow: "YOUR ROUTES" },
     },
     {
       path: "/dashboard/activities/:id",
@@ -54,6 +49,11 @@ export const router = createRouter({
       path: "/dashboard/mcp-service",
       component: () => import("../views/McpService.vue"),
       meta: { title: "MCP 服务" },
+    },
+    {
+      path: "/dashboard/mcp-guide",
+      component: () => import("../views/McpGuide.vue"),
+      meta: { title: "MCP 说明" },
     },
     {
       path: "/dashboard/settings",

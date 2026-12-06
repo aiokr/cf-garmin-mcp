@@ -10,7 +10,6 @@ import {
 import { Button } from "base-ui-vue";
 import { api } from "../api";
 import MapAttribution from "../components/MapAttribution.vue";
-import { usePageRefresh } from "../composables/page-refresh";
 import {
   decodeTrack,
   type TrackItem,
@@ -19,10 +18,9 @@ import {
 const TrackMap = defineAsyncComponent(
   () => import("../components/TrackMap.vue"),
 );
-const localDate = (date: Date) => date.toLocaleDateString("en-CA");
-const start = ref(localDate(new Date(Date.now() - 29 * 86400000))),
-  end = ref(localDate(new Date())),
-  sportType = ref("");
+const props = defineProps<{
+  filters: { search: string; sport: string; start: string; end: string };
+}>();
 const tracks = ref<{ id: string; segments: LngLat[][] }[]>([]),
   cursor = ref<string | null>(null),
   loading = ref(false),
@@ -44,7 +42,13 @@ function invalidate() {
   message.value = "";
   loading.value = false;
 }
-watch([start, end, sportType], invalidate);
+watch(
+  () => props.filters,
+  () => {
+    invalidate();
+    void load();
+  },
+);
 async function load(more = false) {
   controller?.abort();
   const request = new AbortController();
@@ -58,9 +62,10 @@ async function load(more = false) {
   message.value = "";
   try {
     const query = new URLSearchParams({ limit: "50" });
-    if (start.value) query.set("start", start.value);
-    if (end.value) query.set("end", end.value);
-    if (sportType.value) query.set("sportType", sportType.value);
+    if (props.filters.start) query.set("start", props.filters.start);
+    if (props.filters.end) query.set("end", props.filters.end);
+    if (props.filters.sport) query.set("sportType", props.filters.sport);
+    if (props.filters.search) query.set("search", props.filters.search);
     if (more && cursor.value) query.set("cursor", cursor.value);
     const [page, settings] = await Promise.all([
       api<{ items: TrackItem[]; nextCursor: string | null }>(
@@ -114,10 +119,7 @@ async function load(more = false) {
     if (controller === request) loading.value = false;
   }
 }
-usePageRefresh(
-  () => load(),
-  () => loading.value,
-);
+defineExpose({ reload: () => load(), loading });
 onMounted(() => load());
 onBeforeUnmount(() => {
   controller?.abort();
@@ -125,30 +127,7 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <div class="page-heading">
-    <div>
-      <span class="eyebrow">YOUR ROUTES</span>
-      <h1>路线总览<span class="warm-dot">。</span></h1>
-    </div>
-    <RouterLink class="button secondary" to="/dashboard/activities"
-      >运动记录</RouterLink
-    >
-  </div>
-  <form class="filter-bar" @submit.prevent="load()">
-    <input v-model="start" type="date" aria-label="路线开始日期" /><span>—</span
-    ><input v-model="end" type="date" aria-label="路线结束日期" />
-    <select v-model="sportType" aria-label="路线运动类型">
-      <option value="">全部运动</option>
-      <option value="running">跑步</option>
-      <option value="cycling">骑行</option>
-      <option value="walking">步行</option>
-      <option value="hiking">徒步</option>
-    </select>
-    <Button type="submit" class="button secondary" :disabled="loading"
-      >筛选路线</Button
-    >
-  </form>
-  <section class="panel">
+  <section class="activity-map">
     <div class="panel-heading">
       <h2>已加载 {{ tracks.length }} 条路线</h2>
       <MapAttribution v-if="tracks.length" source="DB" />

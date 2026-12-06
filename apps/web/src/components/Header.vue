@@ -2,6 +2,7 @@
 import { Button } from "base-ui-vue";
 import { Menu } from "@lucide/vue";
 import Icon from "./Icon.vue";
+import { onMounted, onBeforeUnmount, ref } from "vue";
 
 defineProps<{
   title: string;
@@ -9,15 +10,31 @@ defineProps<{
   dark: boolean;
   showRefresh: boolean;
   refreshDisabled: boolean;
+  customContent?: boolean;
 }>();
 const emit = defineEmits<{
   "toggle-sidebar": [];
   "toggle-theme": [];
   refresh: [];
+  resize: [height: number];
 }>();
+const header = ref<HTMLElement | null>(null);
+let observer: ResizeObserver | undefined;
+onMounted(() => {
+  observer = new ResizeObserver(() => {
+    if (header.value)
+      emit("resize", header.value.getBoundingClientRect().height);
+  });
+  if (header.value) observer.observe(header.value);
+});
+onBeforeUnmount(() => observer?.disconnect());
 </script>
 <template>
-  <header class="topbar">
+  <header
+    ref="header"
+    class="topbar"
+    :class="{ 'has-route-content': customContent }"
+  >
     <div class="topbar-left">
       <button
         type="button"
@@ -29,7 +46,9 @@ const emit = defineEmits<{
       >
         <Menu :size="20" aria-hidden="true" />
       </button>
-      <span class="breadcrumb">{{ title }}</span>
+    </div>
+    <div id="route-header-content" class="route-header-content">
+      <span v-if="!customContent" class="breadcrumb">{{ title }}</span>
     </div>
     <div class="topbar-actions">
       <Button
@@ -51,3 +70,32 @@ const emit = defineEmits<{
     </div>
   </header>
 </template>
+
+<style scoped>
+.topbar {
+  height: auto;
+  min-height: 58px;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+}
+.route-header-content {
+  min-width: 0;
+}
+@media (max-width: 800px) {
+  .topbar {
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+  }
+  .has-route-content {
+    padding-block: 7px;
+    gap: 6px 12px;
+  }
+  .has-route-content .route-header-content {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .topbar-actions {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
+</style>

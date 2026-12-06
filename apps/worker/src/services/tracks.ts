@@ -143,7 +143,12 @@ export async function loadActivityTrack(
 export async function trackPage(
   env: Env,
   userId: string,
-  options: TrackRange & { sportType?: string; limit?: number; cursor?: string },
+  options: TrackRange & {
+    sportType?: string;
+    search?: string;
+    limit?: number;
+    cursor?: string;
+  },
 ) {
   const range = rangeSql(options),
     values: (string | number)[] = [userId, ...range.values];
@@ -152,12 +157,17 @@ export async function trackPage(
     where += " AND a.sport_type=?";
     values.push(options.sportType);
   }
+  if (options.search) {
+    where += " AND instr(lower(a.name),lower(?))>0";
+    values.push(options.search);
+  }
   const context = JSON.stringify([
     userId,
     TRACK_GENERATOR_VERSION,
     options.start || "",
     options.end || "",
     options.sportType || "",
+    options.search || "",
   ]);
   if (options.cursor) {
     try {

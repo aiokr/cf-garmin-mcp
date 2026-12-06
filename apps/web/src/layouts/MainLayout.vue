@@ -42,6 +42,7 @@ watch(
 const connections = useConnections();
 const toasts = useToasts();
 const pageRefresh = providePageRefresh();
+const headerHeight = ref(58);
 watch(
   () => session.owner?.id,
   (id) => {
@@ -167,6 +168,7 @@ async function logout() {
       route.path !== '/dashboard/login'
     "
     class="app-shell"
+    :style="{ '--topbar-height': `${headerHeight}px` }"
     :class="{ 'is-sidebar-open': sidebarOpen }"
   >
     <aside
@@ -195,6 +197,8 @@ async function logout() {
     />
     <div class="main-column" :inert="drawerOpen">
       <Header
+        :custom-content="route.meta.header === 'custom'"
+        @resize="headerHeight = $event"
         :title="String(route.meta.title || '')"
         :sidebar-open="sidebarOpen"
         :dark="dark"
@@ -204,7 +208,12 @@ async function logout() {
         @toggle-sidebar="toggleSidebar"
         @toggle-theme="toggleTheme"
       />
-      <main id="main" class="page" tabindex="-1">
+      <main
+        id="main"
+        class="page"
+        :class="{ 'page-flush': route.meta.fullWidth }"
+        tabindex="-1"
+      >
         <slot />
       </main>
     </div>
@@ -239,6 +248,12 @@ async function logout() {
   </main>
 </template>
 <style scoped>
+.page.page-flush {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
 .public-page {
   container-type: inline-size;
 }

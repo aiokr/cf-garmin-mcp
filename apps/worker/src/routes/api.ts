@@ -118,6 +118,7 @@ apiRoutes.get("/activities/track-summaries", async (c) => {
   const query = parsed(
     trackRangeSchema.safeExtend({
       sportType: z.string().max(60).optional(),
+      search: z.string().max(100).optional(),
       limit: z.coerce.number().int().min(1).max(100).optional(),
       cursor: z.string().max(2048).optional(),
     }),

@@ -7,7 +7,7 @@ const route = useRoute();
 </script>
 <template>
   <MainLayout>
-    <RouterView :key="route.fullPath" />
+    <RouterView :key="route.path" />
   </MainLayout>
   <ToastViewport :english="route.path === '/'" />
 </template>

@@ -13,6 +13,7 @@ const navigation = [
   { path: "/dashboard/health", title: "健康趋势", icon: "heart" },
   { path: "/dashboard/training", title: "训练状态", icon: "training" },
   { path: "/dashboard/mcp-service", title: "MCP 服务", icon: "link" },
+  { path: "/dashboard/mcp-guide", title: "MCP 说明", icon: "book" },
   { path: "/dashboard/settings", title: "设置", icon: "settings" },
 ];
 function isActive(path: string) {

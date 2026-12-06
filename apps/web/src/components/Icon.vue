@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  BookOpen,
   Activity,
   House,
   LayoutGrid,
@@ -44,6 +45,7 @@ import {
 import type { Component } from "vue";
 withDefaults(defineProps<{ name: string; size?: number }>(), { size: 20 });
 const icons: Record<string, Component> = {
+  book: BookOpen,
   pulse: Activity,
   home: House,
   grid: LayoutGrid,

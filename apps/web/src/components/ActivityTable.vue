@@ -67,3 +67,17 @@ defineProps<{ items: ActivitySummary[] }>();
     </table>
   </div>
 </template>
+
+<style scoped>
+tbody td {
+  padding-block: 0;
+}
+th:first-child,
+td:first-child {
+  width: 80px;
+  padding: 0 0 0 8px;
+}
+td:first-child > a {
+  display: flex;
+}
+</style>
