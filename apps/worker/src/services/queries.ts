@@ -1,3 +1,4 @@
+import { activityWeather } from "./weather";
 import { APP_TIMEZONE } from "../config";
 import { z } from "zod";
 import type { Env } from "../env";
@@ -249,7 +250,7 @@ export async function getActivity(env: Env, userId: string, id: string) {
     .bind(id, userId)
     .first<Activity>();
   if (!row) throw new ServiceError("ACTIVITY_NOT_FOUND", 404);
-  return row;
+  return { ...row, weather: await activityWeather(env, id) };
 }
 export async function getActivityFile(
   env: Env,

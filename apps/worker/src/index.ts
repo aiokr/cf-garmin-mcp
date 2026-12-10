@@ -30,6 +30,7 @@ const messages: Record<string, string> = {
   ORIGIN_REJECTED: "请求来源无效。",
   NOT_CONFIGURED: "服务配置尚未完成。",
   ALREADY_INITIALIZED: "账户已创建。",
+  WEATHER_KEY_REQUIRED: "首次绑定或更改 API Host 时，请填写和风天气 API Key。",
   INVALID_INPUT: "请检查输入内容。",
   RATE_LIMITED: "请求过于频繁，请稍后重试。",
   NOT_FOUND: "内容不存在。",

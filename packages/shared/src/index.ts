@@ -233,3 +233,21 @@ export type ApiErrorBody = {
 };
 
 export * from "./track";
+
+export interface ActivityWeather {
+  status: "pending" | "ready" | "no_location" | "out_of_range" | "error";
+  source: string;
+  observed_at: string | null;
+  temperature_c: number | null;
+  humidity_pct: number | null;
+  wind_direction: string | null;
+  wind_degrees: number | null;
+  wind_scale: string | null;
+  wind_speed_kmh: number | null;
+  weather_text: string | null;
+  weather_code: string | null;
+  fx_link: string | null;
+  attribution: string | null;
+  fetched_at: string | null;
+  error_code: string | null;
+}

@@ -234,6 +234,13 @@ export function planLocalUpgrade(db) {
       "20261201-001.sql": actual.some(
         (item) => item.name === "public_settings",
       ),
+      "20261210-001.sql": [
+        "weather_settings",
+        "activity_weather",
+        "weather_cache",
+      ].every((name) =>
+        actual.some((item) => item.name === name && item.type === "table"),
+      ),
       "20261201-002.sql": columns(db, "public_settings").includes(
         "public_title",
       ),

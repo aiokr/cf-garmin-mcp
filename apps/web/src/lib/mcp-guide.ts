@@ -77,7 +77,7 @@ export const mcpTools = [
     scopes: ["activities:read"],
     parameters: activityId,
     result:
-      "单条活动对象，包含类型、名称、时间、距离、时长、速度等，不含 GPS 坐标。",
+      "单条活动对象，包含类型、名称、时间、距离、时长、速度等，以及已保存的 weather（温度 °C、湿度 %、风向、风力、风速 km/h、天气和匹配时刻）。天气为开始时间附近的逐小时数据，不代表整场平均；未获取时检查 status。不含 GPS 坐标。",
   },
   {
     name: "get_activity_splits",

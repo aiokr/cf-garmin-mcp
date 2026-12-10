@@ -1,3 +1,4 @@
+import { weatherSettings } from "./weather";
 import { APP_TIMEZONE } from "../config";
 import type { Env } from "../env";
 import type { Connection } from "../durable-objects/garmin-auth";
@@ -36,7 +37,8 @@ export async function runScheduled(env: Env, scheduledTime: number) {
   const weeklyMaintenance =
     time.getUTCDay() === 0 && hour === 2 && minute === 30;
   const streams: string[] = [];
-  if (minute === 0 || minute === 30) streams.push("activities", "files");
+  if (minute === 0 || minute === 30)
+    streams.push("activities", "files", "weather");
   if (minute === 5) streams.push("health");
   if (hour === 2 && minute === 15) streams.push("training");
   // Sunday maintenance coincides with the half-hour activity/FIT sync.
@@ -66,6 +68,11 @@ export async function runScheduled(env: Env, scheduledTime: number) {
   for (const connection of rows.results) {
     const end = dateInZone(APP_TIMEZONE);
     for (const stream of streams) {
+      if (
+        stream === "weather" &&
+        !(await weatherSettings(env, connection.user_id)).enabled
+      )
+        continue;
       if (stream === "training" && connection.auth_type === "personal_api")
         continue;
       const cursor = await env.DB.prepare(
@@ -73,7 +80,7 @@ export async function runScheduled(env: Env, scheduledTime: number) {
       )
         .bind(connection.id, stream)
         .first<{ checkpoint: string }>();
-      const overlap = stream === "health" ? 3 : 7;
+      const overlap = stream === "weather" ? 11 : stream === "health" ? 3 : 7;
       const start = new Date(
         Math.max(
           Date.parse(cursor?.checkpoint || end) - overlap * 86_400_000,

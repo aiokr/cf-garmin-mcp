@@ -64,6 +64,16 @@
 
 资源准备使用部署环境中的 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN`。如构建环境未提供，在 Build variables and secrets 中补充目标账户 ID 和有上述权限的 Token；Token 作为**构建 Secret**保存，不要填进应用普通 vars。它们用于部署，不会作为运行时变量传入 Worker。
 
+### 和风天气绑定（可选）
+
+部署并登录后，在「设置 → 和风天气」填写控制台的专属 API Host（仅主机名）与 API Key，开启「同步训练天气」。账号需要 GeoAPI 城市搜索和天气时光机的调用权限；[和风天气文档](https://dev.qweather.com/docs/)说明接口权限、费用和额度。API Key 使用实例的 `PROVIDER_ENCRYPTION_KEY` 加密存入 D1，不会回传前端；更换 Host 时必须重新填写 Key。解除绑定会删除凭据及缓存，保留已入库天气。
+
+自动活动同步与原始文件归档后会排队运行独立的「训练天气」任务；Cron 每半小时检查最近 11 天活动，失败请求至少间隔 6 小时重试，每批最多 200 条。以 Garmin 活动起点为位置，缺失时在归档 FIT / GPX 时取第一个有效轨迹点。由 GeoAPI 获取城市和时区，再按城市当地日期查询历史天气，选取离训练开始时间最近且相差不超过 1 小时的数据。这里是城市级历史再分析数据，不是运动传感器实测或整场训练平均。
+
+[天气时光机](https://dev.qweather.com/docs/api/time-machine/time-machine-weather/)仅支持最近 10 天且不含当天：当天活动等待后续同步补齐，超期或没有地点的活动记录原因，不使用实时天气或预报替代。首次绑定不会补齐超过接口范围的旧训练；范围内已有活动可等待下次同步或点击「立即同步」。接口失败不影响 Garmin 活动和原始文件保存。
+
+新增迁移 `apps/worker/migrations/20261210-001.sql` 创建 `weather_settings`、`activity_weather` 和 `weather_cache`。训练天气记录温度（°C）、相对湿度（%）、风向/角度、风力等级、风速（km/h）、天气文字/代码、匹配时刻、来源及许可元数据。历史天气按城市/日期缓存 24 小时；GeoAPI 地理信息不缓存。补录历史可选择「训练天气」，主动补录/重试不受自动同步的 6 小时间隔限制。活动详情及 MCP `get_activity` 的 `weather` 字段可读取数据，只有 `status=ready` 时用于分析；公开主页不返回天气。此功能不要求将用户 Host、Key 或 Location ID 写入源码。
+
 ### 3. 填写 Garmin 凭据（模式二选一）
 
 Cloudflare 模板从 `.dev.vars.example` 读取 Garmin Secret 提示。按 `GARMIN_AUTH_MODE` **只填写其中一组**；如果在控制台补充，使用 Worker 的「Variables & Secrets」，不要混入上一节的构建变量。

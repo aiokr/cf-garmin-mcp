@@ -79,7 +79,7 @@ PAT 表已包含在初始化基线 `20261129-001.sql` 中（空数据库可运�
 
 ## 密钥轮换
 
-保留当前 key 备份。将旧 provider key 设置为 Secret `PROVIDER_ENCRYPTION_KEY_PREVIOUS`，更新 `PROVIDER_ENCRYPTION_KEY`，将 `PROVIDER_KEY_VERSION` 加一后部署。Owner 会话 POST `/api/v1/connections/:id/rotate`（携带正确 Origin）重新加密该连接 token；验证所有连接及备份可读后再删除 previous key。版本解析只支持当前和前一版本，不要跳级或过早丢弃旧 key。应用认证 Secret 与 provider 加密 key 独立；应用 Secret 轮换会要求重新验证 Garmin 配置指纹。
+保留当前 key 备份。将旧 provider key 设置为 Secret `PROVIDER_ENCRYPTION_KEY_PREVIOUS`，更新 `PROVIDER_ENCRYPTION_KEY`，将 `PROVIDER_KEY_VERSION` 加一后部署。Owner 会话 POST `/api/v1/connections/:id/rotate`（携带正确 Origin）重新加密该连接 token；若绑定了和风天气，在设置页重新保存天气绑定（Key 留空即可用当前密钥重新加密）。验证所有连接、天气凭据及备份可读后再删除 previous key。版本解析只支持当前和前一版本，不要跳级或过早丢弃旧 key。应用认证 Secret 与 provider 加密 key 独立；应用 Secret 轮换会要求重新验证 Garmin 配置指纹。
 
 ## 备份和恢复
 

@@ -1,4 +1,10 @@
 import {
+  weatherCandidates,
+  weatherDiagnostics,
+  syncActivityWeather,
+  weatherSettings,
+} from "../services/weather";
+import {
   WorkflowEntrypoint,
   type WorkflowEvent,
   type WorkflowStep,
@@ -33,6 +39,7 @@ type Run = {
   end_date: string;
   status: string;
   initial_sync: number;
+  mode: string;
 };
 export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
   async run(event: WorkflowEvent<{ runId: string }>, step: WorkflowStep) {
@@ -105,6 +112,45 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
             }
           }
           if (!completed) throw new ServiceError("SYNC_PAGINATION_LIMIT", 413);
+        }
+      } else if (run.stream === "weather") {
+        const candidates = await step.do("weather-candidates", () =>
+          weatherCandidates(this.env, row.id, {
+            start: run.start_date,
+            end: run.end_date,
+            force: run.mode === "backfill",
+          }),
+        );
+        for (const item of candidates) {
+          const result = await this.perform(
+            step,
+            `weather-${item.id}`,
+            row,
+            run,
+            () => syncActivityWeather(this.env, row.user_id, item.id),
+          );
+          count += result.count;
+          partial ||= result.unavailable;
+          // Account-level rejections affect all locations. Avoid repeating them for every activity.
+          if (
+            "errorCode" in result &&
+            [
+              "QWEATHER_SECURITY_RESTRICTION",
+              "QWEATHER_INVALID_HOST",
+              "QWEATHER_AUTHENTICATION_FAILED",
+              "QWEATHER_FORBIDDEN",
+              "QWEATHER_INSUFFICIENT_BALANCE",
+              "QWEATHER_OVERDUE",
+              "QWEATHER_HTTP_401",
+              "QWEATHER_HTTP_403",
+              "QWEATHER_HTTP_429",
+              "QWEATHER_401",
+              "QWEATHER_402",
+              "QWEATHER_403",
+              "QWEATHER_429",
+            ].includes(result.errorCode || "")
+          )
+            break;
         }
       } else if (run.stream === "files") {
         const files = await step.do("pending-files", () =>
@@ -180,6 +226,12 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
             );
         }
       }
+      if (run.stream === "weather") {
+        const diagnostic = await step.do("weather-coverage", () =>
+          weatherDiagnostics(this.env, row.id, run.start_date, run.end_date),
+        );
+        partial ||= diagnostic.unavailable;
+      }
       await step.do("commit-checkpoint", async () => {
         const now = new Date().toISOString();
         const status = await this.env.DB.prepare(
@@ -217,6 +269,19 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
         await this.env.DB.batch(statements);
         return true;
       });
+      if (["activities", "files"].includes(run.stream))
+        await step.do("queue-weather", async () =>
+          !(await weatherSettings(this.env, row.user_id)).enabled
+            ? { queued: false }
+            : startSync(
+                this.env,
+                row,
+                "weather",
+                run.start_date,
+                run.end_date,
+                run.mode,
+              ).catch(() => ({ queued: false })),
+        );
       if (run.stream === "activities" && settings?.archive_fit !== 0)
         await step.do("queue-fit", () =>
           startSync(this.env, row, "files", run.start_date, run.end_date).catch(

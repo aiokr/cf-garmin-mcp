@@ -133,8 +133,16 @@ function tools(env: Env): Tool[] {
     principal: McpPrincipal,
   ) => {
     const { source_hash: _hash, ...activity } = value;
-    if (!principal.scopes.includes("location:read"))
+    if (!principal.scopes.includes("location:read")) {
       activity.name = activity.sport_type;
+      if (activity.weather && typeof activity.weather === "object") {
+        const { fx_link: _link, ...weather } = activity.weather as Record<
+          string,
+          unknown
+        >;
+        activity.weather = weather;
+      }
+    }
     if (!principal.scopes.includes("health:read")) {
       delete activity.avg_hr;
       delete activity.max_hr;
@@ -183,7 +191,7 @@ function tools(env: Env): Tool[] {
     {
       name: "get_activity",
       description:
-        "Read one synchronized activity summary, without coordinates or unauthorized health fields.",
+        "Read one synchronized activity summary with stored historical weather (temperature in Celsius, humidity in percent, wind speed in km/h, wind direction and scale, conditions, observed_at and status). Weather represents the nearest hour to the activity start, not a whole-workout average. No coordinates or unauthorized health fields.",
       scopes: ["activities:read"],
       schema: activityId,
       run: async (input, principal) =>

@@ -9,7 +9,7 @@ export class ApiError extends Error {
     message: string,
     public requestId?: string,
   ) {
-    super(message);
+    super(requestId ? `${message}\n请求编号：${requestId}` : message);
   }
 }
 export async function api<T>(
@@ -27,7 +27,7 @@ export async function api<T>(
     throw new ApiError(
       body.error?.code || body.code || "REQUEST_FAILED",
       body.error?.message || body.message || "请求失败，请稍后重试。",
-      body.requestId,
+      body.requestId || response.headers.get("X-Request-Id") || undefined,
     );
   return body.data;
 }

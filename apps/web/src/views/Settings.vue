@@ -7,6 +7,7 @@ import { useSession } from "../stores/session";
 import { useConnections } from "../stores/connections";
 import Icon from "../components/Icon.vue";
 import ConnectionActions from "../components/ConnectionActions.vue";
+import WeatherSettings from "../components/WeatherSettings.vue";
 import PublicSettings from "../components/PublicSettings.vue";
 import { usePageRefresh } from "../composables/page-refresh";
 import type { TrackStatus } from "../../../../packages/shared/src";
@@ -27,6 +28,7 @@ const busy = ref(false);
 const loading = ref(false);
 const sections = [
   { id: "connection", title: "Garmin 连接", icon: "link" },
+  { id: "weather", title: "和风天气", icon: "link" },
   { id: "sync", title: "数据同步", icon: "refresh" },
   { id: "history", title: "同步记录", icon: "clock" },
   { id: "public", title: "公开主页与隐私", icon: "location" },
@@ -125,6 +127,7 @@ const streams: Record<string, string> = {
   training: "训练",
   files: "原始文件",
   tracks: "路线摘要",
+  weather: "训练天气",
   devices: "设备与纪录",
 };
 async function load() {
@@ -416,6 +419,14 @@ onBeforeUnmount(() => {
           </form>
         </section>
         <section
+          id="settings-weather"
+          tabindex="-1"
+          class="settings-section"
+          aria-labelledby="weather-heading"
+        >
+          <WeatherSettings />
+        </section>
+        <section
           id="settings-sync"
           tabindex="-1"
           class="settings-section"
@@ -505,7 +516,8 @@ onBeforeUnmount(() => {
                       : ""
                   }}
                 </option>
-                <option value="files">原始文件</option></select
+                <option value="files">原始文件</option>
+                <option value="weather">训练天气</option></select
               ><input
                 v-model="start"
                 type="date"
@@ -601,7 +613,10 @@ onBeforeUnmount(() => {
                                 body: JSON.stringify({
                                   connectionId: run.connection_id,
                                   stream: run.stream,
-                                  mode: run.mode,
+                                  mode:
+                                    run.stream === 'weather'
+                                      ? 'backfill'
+                                      : run.mode,
                                   start: run.start_date,
                                   end: run.end_date,
                                 }),

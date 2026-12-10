@@ -11,6 +11,7 @@ import { api } from "../api";
 import { useToasts } from "../stores/toasts";
 import type {
   ActivitySummary,
+  ActivityWeather,
   TrackDisplay,
   LngLat,
 } from "../../../../packages/shared/src";
@@ -28,9 +29,23 @@ const loading = ref(false);
 const activity = ref<
   | (ActivitySummary & {
       files: { id: string; status: string; format: string }[];
+      weather: ActivityWeather | null;
     })
   | null
 >(null);
+const weatherObservedAt = computed(() => {
+  const value = activity.value?.weather?.observed_at;
+  if (!value || !Number.isFinite(Date.parse(value))) return "";
+  return new Date(value).toLocaleString("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZoneName: "short",
+  });
+});
 const details = ref<{
   samples: Record<string, unknown>[];
   laps: Record<string, unknown>[];
@@ -72,6 +87,7 @@ async function load() {
     const current = await api<
       ActivitySummary & {
         files: { id: string; status: string; format: string }[];
+        weather: ActivityWeather | null;
       }
     >(`/api/v1/activities/${encodeURIComponent(String(route.params.id))}`, {
       signal: controller.signal,
@@ -210,6 +226,80 @@ onMounted(load);
         </div>
       </article>
     </div>
+    <section
+      v-if="activity.weather"
+      class="panel settings-panel weather-panel"
+      aria-labelledby="weather-heading"
+    >
+      <div class="panel-heading"><h2 id="weather-heading">训练天气</h2></div>
+      <template v-if="activity.weather.status === 'ready'">
+        <div class="weather-content">
+          <div class="weather-summary">
+            <span class="weather-condition">{{
+              activity.weather.weather_text || "天气未知"
+            }}</span>
+            <p class="weather-temperature">
+              {{ numeric(activity.weather.temperature_c, 1) }}<span>°C</span>
+            </p>
+          </div>
+          <dl class="weather-metrics">
+            <div>
+              <dt>湿度</dt>
+              <dd>
+                {{ numeric(activity.weather.humidity_pct) }}<span>%</span>
+              </dd>
+            </div>
+            <div>
+              <dt>风向</dt>
+              <dd>{{ activity.weather.wind_direction || "—" }}</dd>
+            </div>
+            <div>
+              <dt>风力</dt>
+              <dd>{{ activity.weather.wind_scale || "—" }}<span>级</span></dd>
+              <p
+                v-if="activity.weather.wind_speed_kmh !== null"
+                class="weather-wind-speed"
+              >
+                {{ numeric(activity.weather.wind_speed_kmh, 1) }} km/h
+              </p>
+            </div>
+          </dl>
+        </div>
+        <footer class="weather-footer">
+          <span
+            >来源：<a
+              href="https://www.qweather.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              >和风天气</a
+            ></span
+          >
+          <span v-if="weatherObservedAt"
+            >天气时刻
+            <time :datetime="activity.weather.observed_at || undefined">{{
+              weatherObservedAt
+            }}</time></span
+          >
+          <span>训练开始时间附近的逐小时历史数据</span>
+        </footer>
+      </template>
+      <p v-else class="weather-empty" role="status">
+        {{
+          activity.weather.status === "pending"
+            ? "等待后续同步补齐历史天气（不含当天）"
+            : activity.weather.status === "no_location"
+              ? "活动缺少地点，无法匹配天气"
+              : activity.weather.status === "out_of_range"
+                ? "超出最近 10 天的历史天气范围"
+                : "天气获取失败，后续同步将重试"
+        }}
+        <span
+          v-if="activity.weather.status === 'error'"
+          class="weather-error-code"
+          >{{ activity.weather.error_code }}</span
+        >
+      </p>
+    </section>
     <section class="panel settings-panel">
       <div class="panel-heading">
         <h2>轨迹</h2>
@@ -307,5 +397,115 @@ onMounted(load);
   height: 36px;
   min-height: 36px;
   padding-block: 0;
+}
+.weather-panel {
+  padding: 20px 24px;
+}
+.weather-panel > .panel-heading {
+  padding: 0;
+}
+.weather-content {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 24px;
+  padding-block: 24px 20px;
+}
+.weather-condition {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.weather-temperature {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 34px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.weather-temperature > span {
+  color: var(--text-2);
+  font-size: 16px;
+}
+.weather-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 20px;
+  margin: 0;
+}
+.weather-metrics dt {
+  color: var(--text-2);
+  font-size: 11px;
+}
+.weather-metrics dd {
+  margin: 8px 0 0;
+  font-size: 17px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.weather-metrics dd > span {
+  margin-left: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.weather-wind-speed {
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 11px;
+}
+.weather-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  border-top: 1px solid var(--border-1);
+  padding-top: 14px;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.weather-footer a:hover {
+  text-decoration: underline;
+}
+.weather-empty {
+  margin-top: 18px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.weather-error-code {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .weather-panel {
+    padding: 18px;
+  }
+  .weather-content {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+    padding-block: 20px;
+  }
+  .weather-summary {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+  }
+  .weather-temperature {
+    margin-top: 0;
+    font-size: 30px;
+  }
+  .weather-metrics {
+    gap: 12px;
+  }
+  .weather-metrics dd {
+    font-size: 16px;
+  }
+  .weather-footer {
+    flex-direction: column;
+  }
 }
 </style>

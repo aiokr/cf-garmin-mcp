@@ -1,3 +1,5 @@
+import { saveWeatherLocation } from "./weather";
+import { decodeTrack } from "../../../../packages/shared/src";
 import { APP_TIMEZONE } from "../config";
 import type { Env } from "../env";
 import { pruneSyncHistory } from "./sync-history";
@@ -162,6 +164,7 @@ export async function syncActivityPage(
     )
       .bind(id, row.id, ...values, now, hash)
       .run();
+    await saveWeatherLocation(env, id, activity.start_time_utc, value);
     if (archive) {
       await env.DB.prepare(
         "INSERT INTO activity_files (id,activity_id,status) SELECT ?,?,'pending' WHERE NOT EXISTS(SELECT 1 FROM activity_files WHERE activity_id=? AND format IN ('fit','gpx')) ON CONFLICT(activity_id,format) DO NOTHING",
@@ -186,10 +189,10 @@ export async function archiveActivity(
   activityId: string,
 ): Promise<void> {
   const activity = await env.DB.prepare(
-    "SELECT a.id,a.source_hash FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE a.id=? AND c.user_id=?",
+    "SELECT a.id,a.source_hash,a.start_time_utc FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE a.id=? AND c.user_id=?",
   )
     .bind(activityId, row.user_id)
-    .first<{ id: string; source_hash: string }>();
+    .first<{ id: string; source_hash: string; start_time_utc: string }>();
   if (!activity) throw new ServiceError("NOT_FOUND", 404);
   try {
     const { bytes, format } = extractActivityFile(
@@ -206,6 +209,14 @@ export async function archiveActivity(
       track = generateTrack(parsed);
     } catch (error) {
       track = trackError(safeCode(error));
+    }
+    if (track.status === "ready" && track.segments) {
+      const point = decodeTrack(track.segments)[0]?.[0];
+      if (point)
+        await saveWeatherLocation(env, activityId, activity.start_time_utc, {
+          startLatitude: point[1],
+          startLongitude: point[0],
+        });
     }
     const hash = await sha256(bytes);
     const key = `health/${row.user_id}/activities/${activity.id}/${hash}.${format}`;

@@ -1,3 +1,9 @@
+import {
+  weatherSettings,
+  saveWeatherSettings,
+  weatherSettingsSchema,
+  weatherDiagnostics,
+} from "../services/weather";
 import { APP_TIMEZONE, OSM_TILE_URL } from "../config";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -415,6 +421,7 @@ apiRoutes.post("/sync", async (c) => {
             "files",
             "devices",
             "tracks",
+            "weather",
           ])
           .default("all"),
         mode: z.enum(["incremental", "backfill"]).default("incremental"),
@@ -445,7 +452,11 @@ apiRoutes.post("/sync", async (c) => {
   const end = value.end || dateInZone(APP_TIMEZONE);
   const start =
     value.start ||
-    new Date(Date.parse(end) - 6 * 86_400_000).toISOString().slice(0, 10);
+    new Date(
+      Date.parse(end) - (value.stream === "weather" ? 11 : 6) * 86_400_000,
+    )
+      .toISOString()
+      .slice(0, 10);
   if (start > end || end > dateInZone(APP_TIMEZONE))
     throw new ServiceError("INVALID_DATE_RANGE");
   if (
@@ -478,6 +489,15 @@ apiRoutes.get("/sync/runs", async (c) => {
     .all();
   const items = await Promise.all(
     rows.results.map(async (run) => {
+      if (run.stream === "weather") {
+        const diagnostic = await weatherDiagnostics(
+          c.env,
+          String(run.connection_id),
+          String(run.start_date),
+          String(run.end_date),
+        );
+        return { ...run, unavailable_sources: diagnostic.sources };
+      }
       if (
         run.status !== "partial" ||
         !["health", "training"].includes(String(run.stream))
@@ -523,6 +543,34 @@ apiRoutes.put("/settings/public", async (c) => {
   const settings = parsed(publicSettingsSchema, await body(c.req));
   await savePublicSettings(c.env, c.get("owner").id, settings);
   return c.json({ data: { saved: true }, requestId: c.get("requestId") });
+});
+apiRoutes.get("/settings/weather", async (c) =>
+  c.json({
+    data: await weatherSettings(c.env, c.get("owner").id),
+    requestId: c.get("requestId"),
+  }),
+);
+apiRoutes.put("/settings/weather", async (c) => {
+  const input = parsed(weatherSettingsSchema, await body(c.req));
+  await saveWeatherSettings(c.env, c.get("owner").id, input);
+  return c.json({
+    data: await weatherSettings(c.env, c.get("owner").id),
+    requestId: c.get("requestId"),
+  });
+});
+apiRoutes.delete("/settings/weather", async (c) => {
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM weather_settings WHERE user_id=?").bind(
+      c.get("owner").id,
+    ),
+    c.env.DB.prepare("DELETE FROM weather_cache WHERE user_id=?").bind(
+      c.get("owner").id,
+    ),
+  ]);
+  return c.json({
+    data: { disconnected: true },
+    requestId: c.get("requestId"),
+  });
 });
 apiRoutes.get("/settings", async (c) => {
   const settings = await c.env.DB.prepare(
