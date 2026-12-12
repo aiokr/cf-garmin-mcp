@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { configPathForTarget } from "./deploy-config.mjs";
 import { readDeployConfig } from "./validate-deploy.mjs";
 import { options, wrangler } from "./storage-common.mjs";
@@ -183,7 +184,7 @@ export function baselineMigrations(target) {
     previousRecords: plan.previousCount,
     currentRecords: 1,
     schemaObjectsVerified: plan.objectCount,
-    snapshot: snapshotUrl.pathname,
+    snapshot: fileURLToPath(snapshotUrl),
   };
 }
 

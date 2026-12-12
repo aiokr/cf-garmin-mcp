@@ -38,13 +38,16 @@ const messages: Record<string, string> = {
   PROVIDER_OPERATION_UNSUPPORTED:
     "官方 Garmin Personal API 不提供训练状态、VO2max 和训练准备度；请使用支持这些指标的已授权连接。",
   PROVIDER_DATA_UNAVAILABLE: "Garmin 接口或数据不可用，请检查账号区域配置。",
-  PROVIDER_UNAUTHORIZED: "Garmin 授权已失效，请检查个人 API Key 并重新验证。",
+  PROVIDER_UNAUTHORIZED: "Garmin 授权失败，请重新验证连接。",
+  PROVIDER_LOGIN_REJECTED:
+    "Garmin 拒绝了登录，请确认服务区域，并在对应区域的 Garmin Connect 官网验证账号和密码。",
   INVALID_PROVIDER_IDENTITY: "Garmin 返回的账号资料不完整，无法验证连接。",
   UPSTREAM_NETWORK_ERROR: "无法访问 Garmin 服务，请检查网络后重试。",
   PROVIDER_CAPTCHA_REQUIRED:
     "Garmin 要求验证码验证，请先在 Garmin 完成验证后重试。",
   PROVIDER_BLOCKED: "Garmin 暂时拒绝了连接，请稍后重试。",
-  PROVIDER_CREDENTIALS_REJECTED: "Garmin 凭据验证失败。",
+  PROVIDER_CREDENTIALS_REJECTED:
+    "Garmin 未接受当前邮箱或密码，请检查登录信息和账号所属区域。",
   PROVIDER_ACCOUNT_CHANGED: "账号已变更，请断开旧连接后连接新账号。",
   PROVIDER_CONFIGURATION_CHANGED: "连接配置已变更，请重新验证。",
   UPSTREAM_RATE_LIMITED: "Garmin 请求过于频繁，请稍后重试。",
@@ -283,7 +286,14 @@ app.onError((error, c) => {
     c.header("Retry-After", String(error.retryAfter));
   return c.json(
     {
-      error: { code, message: messages[code] || "操作失败，请稍后重试。" },
+      error: {
+        code,
+        message:
+          code === "PROVIDER_UNAUTHORIZED" &&
+          c.env.GARMIN_AUTH_MODE === "personal_api"
+            ? "Garmin 授权失败，请检查个人 API Key 并重新验证。"
+            : messages[code] || "操作失败，请稍后重试。",
+      },
       requestId: c.get("requestId"),
     },
     (error instanceof ServiceError

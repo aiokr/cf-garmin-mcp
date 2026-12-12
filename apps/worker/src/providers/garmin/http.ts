@@ -46,6 +46,7 @@ export async function upstream(
   url: URL | string,
   init: RequestInit = {},
   attempts = 2,
+  onUnauthorized?: (response: Response) => Promise<ServiceError>,
 ): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     let response: Response;
@@ -78,6 +79,8 @@ export async function upstream(
         status,
       }),
     );
+    if (status === 401 && onUnauthorized)
+      throw await onUnauthorized(response);
     await response.body?.cancel();
     if (status >= 500 && attempt < attempts) {
       await delay(250 * 2 ** attempt + Math.random() * 100);

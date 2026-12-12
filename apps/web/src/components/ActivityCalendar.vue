@@ -1,7 +1,24 @@
 <script setup lang="ts">
 import { computed, ref, watch, onBeforeUnmount } from "vue";
 import { Button } from "base-ui-vue";
-import type { ActivitySummary } from "../../../../packages/shared/src";
+import type {
+  ActivitySummary,
+  CalendarWeather,
+  DailyForecast,
+} from "../../../../packages/shared/src";
+import {
+  ArrowDown,
+  Cloud,
+  CloudFog,
+  CloudLightning,
+  CloudMoon,
+  CloudRain,
+  CloudSun,
+  Moon,
+  Snowflake,
+  Sun,
+  Wind,
+} from "@lucide/vue";
 import { api } from "../api";
 import { compactDuration, numeric, sportName } from "../lib/format";
 import Icon from "./Icon.vue";
@@ -16,11 +33,67 @@ const earliestMonth = ref(month.value);
 const sentinel = ref<HTMLElement | null>(null);
 const loadingMore = ref(false);
 const exhausted = ref(false);
-const items = ref<ActivitySummary[]>([]);
+type CalendarActivity = ActivitySummary & CalendarWeather;
+function weatherIcon(item: CalendarWeather) {
+  const text = item.weather_text ?? "";
+  const night = item.weather_code?.startsWith("15");
+  if (/雷/.test(text)) return CloudLightning;
+  if (/雪|冰/.test(text)) return Snowflake;
+  if (/雨/.test(text)) return CloudRain;
+  if (/雾|霾|沙|尘/.test(text)) return CloudFog;
+  if (text === "晴") return night ? Moon : Sun;
+  if (/云|晴/.test(text)) return night ? CloudMoon : CloudSun;
+  return Cloud;
+}
+function weatherLabel(item: CalendarActivity | DailyForecast) {
+  const speed =
+    item.wind_speed_kmh == null ? "" : ` ${item.wind_speed_kmh} km/h`;
+  const wind = [
+    item.wind_direction,
+    item.wind_scale && item.wind_scale + "级",
+    speed.trim(),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if ("high_c" in item) {
+    const night =
+      item.night_speed_kmh == null
+        ? ""
+        : ` · 夜间风速 ${item.night_speed_kmh} km/h`;
+    return `${item.city}预报 · ${item.weather_text} ${item.temperature_c}～${item.high_c}°C · 白天 ${wind}${night}`;
+  }
+  return `${item.name} · ${item.weather_text} ${item.temperature_c}°C · ${wind}`;
+}
+const items = ref<CalendarActivity[]>([]);
 const loading = ref(false);
 const error = ref("");
 const weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 const dayMs = 86400000;
+const forecast = ref<DailyForecast[]>([]);
+const forecastError = ref(false);
+const forecastEnd = iso(new Date(Date.parse(today) + 6 * dayMs));
+watch(
+  month,
+  async (selected, _, onCleanup) => {
+    forecastError.value = false;
+    if (selected < today.slice(0, 7) || selected > forecastEnd.slice(0, 7))
+      return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+      const data = await api<DailyForecast[]>("/api/v1/weather/forecast", {
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted)
+        forecast.value = data.filter(
+          (day) => day.date >= today && day.date <= forecastEnd,
+        );
+    } catch {
+      if (!controller.signal.aborted) forecastError.value = true;
+    }
+  },
+  { immediate: true },
+);
 function iso(date: Date) {
   return date.toISOString().slice(0, 10);
 }
@@ -31,7 +104,7 @@ const dates = computed(() => {
     Date.UTC(selected.getUTCFullYear(), selected.getUTCMonth() + 1, 0),
   );
   if (month.value === today.slice(0, 7))
-    last.setTime(Date.parse(`${today}T00:00:00Z`));
+    last.setTime(Date.parse(forecast.value.at(-1)?.date ?? today));
   const start = first.getTime() - ((first.getUTCDay() + 6) % 7) * dayMs;
   const end = last.getTime() + (6 - ((last.getUTCDay() + 6) % 7)) * dayMs;
   return Array.from({ length: (end - start) / dayMs + 1 }, (_, i) =>
@@ -78,13 +151,23 @@ function totals(activities: ActivitySummary[]) {
   };
 }
 const weeks = computed(() => {
-  const byDay = new Map<string, ActivitySummary[]>();
+  const byDay = new Map<string, CalendarActivity[]>();
   for (const item of items.value)
     byDay.set(item.local_date, [...(byDay.get(item.local_date) ?? []), item]);
   return Array.from({ length: dates.value.length / 7 }, (_, i) => {
-    const days = dates.value
-      .slice(i * 7, i * 7 + 7)
-      .map((date) => ({ date, items: byDay.get(date) ?? [] }));
+    const days = dates.value.slice(i * 7, i * 7 + 7).map((date) => {
+      const items = byDay.get(date) ?? [];
+      const weather: (CalendarActivity | DailyForecast)[] = items.filter(
+        (item) => item.temperature_c != null,
+      );
+      const prediction = forecast.value.find((day) => day.date === date);
+      if (!weather.length && prediction) weather.push(prediction);
+      return {
+        date,
+        items,
+        weather,
+      };
+    });
     const activities = days.flatMap((d) => d.items);
     const groups = new Map<string, ActivitySummary[]>();
     for (const activity of activities) {
@@ -162,16 +245,21 @@ async function load(more = false) {
       ? props.filters.end
       : rangeEnd;
   try {
-    const result: ActivitySummary[] = [];
+    const result: CalendarActivity[] = [];
     if (start <= end) {
       let cursor: string | null = null;
       do {
-        const query = new URLSearchParams({ limit: "100", start, end });
+        const query = new URLSearchParams({
+          limit: "100",
+          start,
+          end,
+          weather: "1",
+        });
         if (props.filters.search) query.set("search", props.filters.search);
         if (props.filters.sport) query.set("sport", props.filters.sport);
         if (cursor) query.set("cursor", cursor);
         const data = await api<{
-          items: ActivitySummary[];
+          items: CalendarActivity[];
           nextCursor: string | null;
         }>(`/api/v1/activities?${query}`);
         if (version !== request) return;
@@ -219,54 +307,82 @@ watch([month, () => props.filters], () => load(), { immediate: true });
       <table class="calendar-grid">
         <thead>
           <tr>
-            <th scope="col">每周总计</th>
+            <th scope="col">
+              每周总计
+              <a
+                v-if="
+                  forecast.length ||
+                  items.some((item) => item.temperature_c != null)
+                "
+                class="weather-source"
+                href="https://www.qweather.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                >和风天气</a
+              >
+              <small v-if="forecastError">预报暂不可用</small>
+            </th>
             <th v-for="day in weekdays" :key="day" scope="col">{{ day }}</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="week in weeks" :key="week.start">
+          <tr
+            v-for="week in weeks"
+            :key="week.start"
+            :class="{ 'future-week': week.start > today && !week.total.count }"
+          >
             <th scope="row" class="week-summary">
               <div class="week-range">
                 {{ week.start.slice(5).replace("-", "/") }} —
                 {{ week.days[6].date.slice(5).replace("-", "/") }}
               </div>
-              <strong>{{ week.total.count }} 次运动</strong>
-              <div class="week-total">
-                {{ compactDuration(week.total.duration) }} ·
-                {{
-                  numeric(
-                    week.total.distance === null
-                      ? null
-                      : week.total.distance / 1000,
-                    2,
-                  )
-                }}
-                km
-              </div>
-              <div
-                v-for="sport in week.sports"
-                :key="sport.category"
-                class="sport-total"
-                :data-sport="sport.category"
-              >
-                <div>
-                  <Icon :name="sportIcons[sport.category]" :size="16" /><span>{{
-                    categoryNames[sport.category]
-                  }}</span
-                  ><span>{{ sport.count }} 次</span>
-                </div>
-                <p>
-                  {{ compactDuration(sport.duration) }} ·
+              <template v-if="week.start > today && !week.total.count">
+                <strong v-if="week.days.some((day) => day.weather.length)"
+                  >{{ forecast[0]?.city }}天气预报</strong
+                >
+              </template>
+              <template v-else>
+                <strong>{{ week.total.count }} 次运动</strong>
+                <div class="week-total">
+                  {{ compactDuration(week.total.duration) }} ·
                   {{
                     numeric(
-                      sport.distance === null ? null : sport.distance / 1000,
+                      week.total.distance === null
+                        ? null
+                        : week.total.distance / 1000,
                       2,
                     )
                   }}
                   km
-                </p>
-              </div>
-              <span v-if="!week.total.count" class="no-activity">暂无运动</span>
+                </div>
+                <div
+                  v-for="sport in week.sports"
+                  :key="sport.category"
+                  class="sport-total"
+                  :data-sport="sport.category"
+                >
+                  <div>
+                    <Icon
+                      :name="sportIcons[sport.category]"
+                      :size="16"
+                    /><span>{{ categoryNames[sport.category] }}</span
+                    ><span>{{ sport.count }} 次</span>
+                  </div>
+                  <p>
+                    {{ compactDuration(sport.duration) }} ·
+                    {{
+                      numeric(
+                        sport.distance === null ? null : sport.distance / 1000,
+                        2,
+                      )
+                    }}
+                    km
+                  </p>
+                </div>
+                <span v-if="!week.total.count" class="no-activity"
+                  >暂无运动</span
+                >
+              </template>
             </th>
             <td
               v-for="day in week.days"
@@ -276,10 +392,59 @@ watch([month, () => props.filters], () => load(), { immediate: true });
                 'is-today': day.date === today,
               }"
             >
-              <time :datetime="day.date" class="day-date"
-                >{{ day.date.slice(5).replace("-", "/")
-                }}<span v-if="day.date === today"> 今天</span></time
-              >
+              <div class="day-header">
+                <time :datetime="day.date" class="day-date"
+                  >{{ day.date.slice(5).replace("-", "/")
+                  }}<span v-if="day.date === today"> 今天</span></time
+                >
+                <div v-if="day.weather.length" class="day-weather">
+                  <span
+                    v-for="item in day.weather"
+                    :key="'id' in item ? item.id : item.date"
+                    class="conditions"
+                    role="img"
+                    :aria-label="weatherLabel(item)"
+                    :title="weatherLabel(item)"
+                  >
+                    <component
+                      :is="weatherIcon(item)"
+                      :size="16"
+                      class="weather-icon"
+                    />
+                    <span class="weather-values">
+                      <span>{{ Math.round(item.temperature_c!) }}°</span>
+                      <span v-if="'high_c' in item"
+                        >{{ Math.round(item.high_c) }}°</span
+                      >
+                    </span>
+                    <template
+                      v-if="item.wind_speed_kmh != null || item.wind_scale"
+                    >
+                      <component
+                        :is="item.wind_degrees == null ? Wind : ArrowDown"
+                        :size="13"
+                        :style="{
+                          transform: `rotate(${item.wind_degrees ?? 0}deg)`,
+                        }"
+                      />
+                      <span class="weather-values">
+                        <span>{{
+                          item.wind_speed_kmh == null
+                            ? item.wind_scale + "级"
+                            : Math.round(item.wind_speed_kmh)
+                        }}</span>
+                        <span
+                          v-if="
+                            'night_speed_kmh' in item &&
+                            item.night_speed_kmh != null
+                          "
+                          >{{ Math.round(item.night_speed_kmh) }}</span
+                        >
+                      </span>
+                    </template>
+                  </span>
+                </div>
+              </div>
               <RouterLink
                 v-for="item in day.items"
                 :key="item.id"
@@ -410,11 +575,44 @@ th:first-child {
 td {
   height: 160px;
 }
-.day-date {
-  display: block;
+.day-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
   color: var(--text-2);
   font-size: 11px;
   margin-bottom: 12px;
+}
+.future-week td {
+  height: 68px;
+}
+.weather-source {
+  float: right;
+  color: var(--text-2);
+  font-size: 11px;
+}
+.weather-values {
+  display: grid;
+  line-height: 1.15;
+  text-align: right;
+}
+.day-weather {
+  display: grid;
+  gap: 4px;
+  margin-left: auto;
+}
+.conditions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+  cursor: help;
+}
+.weather-icon {
+  color: var(--primary-600);
 }
 .outside-month .day-date {
   color: var(--text-3);

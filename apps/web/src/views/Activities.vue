@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { storeToRefs } from "pinia";
+import { useActivityView, type ActivityView } from "../stores/activity-view";
 import { useToasts } from "../stores/toasts";
 import { Button } from "base-ui-vue";
 import { api } from "../api";
@@ -24,14 +26,10 @@ const ActivityMap = defineAsyncComponent(
 const map = ref<{ reload: () => Promise<void>; loading: boolean } | null>(null);
 const route = useRoute();
 const router = useRouter();
-const view = computed(() =>
-  route.query.view === "map"
-    ? "map"
-    : route.query.view === "calendar"
-      ? "calendar"
-      : "list",
-);
-function selectView(value: "list" | "calendar" | "map") {
+const activityView = useActivityView();
+const { view } = storeToRefs(activityView);
+watch(() => route.query.view, activityView.select, { immediate: true });
+function selectView(value: ActivityView) {
   void router.replace({ query: { ...route.query, view: value } });
 }
 const now = new Date();

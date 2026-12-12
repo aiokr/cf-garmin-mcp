@@ -101,6 +101,8 @@ Cloudflare 模板从 `.dev.vars.example` 读取 Garmin Secret 提示。按 `GARM
 
 先安装 Git 和 Node.js **24.12+**（包含 npm），再安装本项目锁定版本的 pnpm：
 
+Windows 使用 nvm-windows 时，在 PowerShell 或 CMD 中运行 `nvm install 24`，再运行 `nvm use 24`。切换 Node.js 后，在该版本下安装 pnpm。如果 PowerShell 限制运行脚本，下文的 `npm` 和 `pnpm` 可分别写成 `npm.cmd` 和 `pnpm.cmd`。从其他系统迁移项目时，请在 Windows 上按锁文件重新安装依赖，避免复制 `node_modules`。
+
 ```sh
 npm install --global pnpm@10.33.0
 git --version

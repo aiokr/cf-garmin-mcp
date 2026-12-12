@@ -9,7 +9,6 @@ import {
 } from "vue";
 import { Button } from "base-ui-vue";
 import { api } from "../api";
-import MapAttribution from "../components/MapAttribution.vue";
 import {
   decodeTrack,
   type TrackItem,
@@ -128,27 +127,61 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <section class="activity-map">
-    <div class="panel-heading">
-      <h2>已加载 {{ tracks.length }} 条路线</h2>
-      <MapAttribution v-if="tracks.length" source="DB" />
-    </div>
     <TrackMap
       v-if="tracks.length && tileUrl"
+      compact-attribution
       :tracks="tracks.map((t) => t.segments)"
       :tile-url="tileUrl"
     />
-    <p v-if="message" class="chart-empty" role="status">{{ message }}</p>
-    <p v-if="loading" class="chart-empty" role="status">读取路线中…</p>
-    <div v-if="cursor && !limited" class="load-more">
-      <Button class="button secondary" :disabled="loading" @click="load(true)"
+    <div
+      v-if="message || loading || (cursor && !limited) || !tracks.length"
+      class="map-status"
+    >
+      <p v-if="message" role="status">{{ message }}</p>
+      <p v-if="loading" role="status">读取路线中…</p>
+      <Button
+        v-else-if="cursor && !limited"
+        class="button secondary"
+        @click="load(true)"
         >加载更多路线</Button
       >
+      <RouterLink
+        v-if="!tracks.length && !loading"
+        class="text-link"
+        to="/dashboard/settings"
+        >前往设置补全路线摘要</RouterLink
+      >
     </div>
-    <RouterLink
-      v-if="!tracks.length && !loading"
-      class="text-link"
-      to="/dashboard/settings"
-      >前往设置补全路线摘要</RouterLink
-    >
   </section>
 </template>
+<style scoped>
+.activity-map {
+  display: grid;
+  height: calc(100dvh - var(--topbar-height));
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.activity-map :deep(.map-panel),
+.map-status {
+  grid-area: 1 / 1;
+}
+.activity-map :deep(.track-map) {
+  height: 100%;
+  margin: 0;
+}
+.map-status {
+  place-self: center;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--background-1);
+  border-radius: var(--radius);
+  font-size: 13px;
+  text-align: center;
+}
+.activity-map :deep(.map-panel) + .map-status {
+  align-self: end;
+  margin-bottom: 16px;
+}
+</style>

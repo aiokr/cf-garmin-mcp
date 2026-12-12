@@ -1,5 +1,6 @@
 import {
   weatherSettings,
+  calendarForecast,
   saveWeatherSettings,
   weatherSettingsSchema,
   weatherDiagnostics,
@@ -85,6 +86,7 @@ apiRoutes.get("/dashboard", async (c) => {
 apiRoutes.get("/activities", async (c) => {
   const query = parsed(
     z.object({
+      weather: z.literal("1").optional(),
       start: dateSchema.optional(),
       end: dateSchema.optional(),
       sport: z.string().max(60).optional(),
@@ -544,6 +546,12 @@ apiRoutes.put("/settings/public", async (c) => {
   await savePublicSettings(c.env, c.get("owner").id, settings);
   return c.json({ data: { saved: true }, requestId: c.get("requestId") });
 });
+apiRoutes.get("/weather/forecast", async (c) =>
+  c.json({
+    data: await calendarForecast(c.env, c.get("owner").id),
+    requestId: c.get("requestId"),
+  }),
+);
 apiRoutes.get("/settings/weather", async (c) =>
   c.json({
     data: await weatherSettings(c.env, c.get("owner").id),

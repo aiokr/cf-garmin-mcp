@@ -1,4 +1,7 @@
-import { decodeTrack } from "../../../../packages/shared/src";
+import {
+  decodeTrack,
+  type DailyForecast,
+} from "../../../../packages/shared/src";
 import { z } from "zod";
 import type { Env } from "../env";
 import { seal, open } from "../lib/crypto";
@@ -185,6 +188,7 @@ async function cached(
   userId: string,
   cacheKey: string,
   fetcher: () => Promise<Record<string, unknown>>,
+  ttl = 86400_000,
 ) {
   const now = new Date().toISOString();
   const row = await env.DB.prepare(
@@ -201,7 +205,7 @@ async function cached(
       userId,
       cacheKey,
       JSON.stringify(data),
-      new Date(Date.now() + 86400_000).toISOString(),
+      new Date(Date.now() + ttl).toISOString(),
     )
     .run();
   return data;
@@ -245,6 +249,65 @@ const numeric = (value: unknown, min: number, max: number) => {
   const n = Number(value);
   return Number.isFinite(n) && n >= min && n <= max ? n : null;
 };
+export async function calendarForecast(
+  env: Env,
+  userId: string,
+): Promise<DailyForecast[]> {
+  const settings = await env.DB.prepare(
+    `SELECT s.api_host,s.encrypted_key,s.enabled,w.location_id,w.location_name
+     FROM weather_settings s JOIN provider_connections c ON c.user_id=s.user_id
+     JOIN activities a ON a.connection_id=c.id JOIN activity_weather w ON w.activity_id=a.id
+     WHERE s.user_id=? AND s.enabled=1 AND w.status='ready' AND w.location_id IS NOT NULL
+     ORDER BY a.start_time_utc DESC LIMIT 1`,
+  )
+    .bind(userId)
+    .first<Settings & { location_id: string; location_name: string | null }>();
+  if (!settings?.location_id) return [];
+  const data = await cached(
+    env,
+    userId,
+    `forecast:${settings.api_host}:${settings.location_id}`,
+    async () =>
+      request(
+        settings,
+        await open<string>(env, context(userId), settings.encrypted_key),
+        "/v7/weather/7d",
+        { location: settings.location_id, unit: "m", lang: "zh" },
+      ),
+    3600_000,
+  );
+  if (!Array.isArray(data.daily))
+    throw new ServiceError("QWEATHER_INVALID_RESPONSE", 502);
+  return data.daily.slice(0, 7).flatMap((value) => {
+    const day = object(value);
+    const low = numeric(day.tempMin, -100, 70);
+    const high = numeric(day.tempMax, -100, 70);
+    const date = text(day.fxDate);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      low === null ||
+      high === null ||
+      !text(day.textDay)
+    )
+      return [];
+    return [
+      {
+        date,
+        city: settings.location_name || "",
+        temperature_c: low,
+        high_c: high,
+        weather_text: text(day.textDay),
+        weather_code: text(day.iconDay),
+        wind_degrees: numeric(day.wind360Day, 0, 360),
+        wind_direction: text(day.windDirDay),
+        wind_speed_kmh: numeric(day.windSpeedDay, 0, 1000),
+        wind_scale: text(day.windScaleDay),
+        night_speed_kmh: numeric(day.windSpeedNight, 0, 1000),
+      },
+    ];
+  });
+}
+
 // Historical times are city-local (e.g. "2020-07-25 08:00"), unlike forecast ISO times.
 export function matchWeatherHour(
   hours: unknown,

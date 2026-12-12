@@ -234,6 +234,25 @@ export type ApiErrorBody = {
 
 export * from "./track";
 
+export type CalendarWeather = Pick<
+  ActivityWeather,
+  | "temperature_c"
+  | "weather_text"
+  | "weather_code"
+  | "wind_degrees"
+  | "wind_direction"
+  | "wind_speed_kmh"
+  | "wind_scale"
+>;
+
+export type DailyForecast = CalendarWeather & {
+  date: string;
+  city: string;
+  temperature_c: number;
+  high_c: number;
+  night_speed_kmh: number | null;
+};
+
 export interface ActivityWeather {
   status: "pending" | "ready" | "no_location" | "out_of_range" | "error";
   source: string;

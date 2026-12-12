@@ -141,6 +141,7 @@ export async function activityPage(
   env: Env,
   userId: string,
   options: {
+    weather?: "1";
     start?: string;
     end?: string;
     sport?: string;
@@ -216,9 +217,16 @@ export async function activityPage(
     clauses.push("(a.start_time_utc<? OR (a.start_time_utc=? AND a.id<?))");
     values.push(cursor.date, cursor.date, cursor.id);
   }
+  const weatherFields = options.weather
+    ? ", w.temperature_c, w.weather_text, w.weather_code, w.wind_degrees, w.wind_direction, w.wind_speed_kmh, w.wind_scale"
+    : "";
+  const weatherJoin = options.weather
+    ? "LEFT JOIN activity_weather w ON w.activity_id=a.id AND w.status='ready'"
+    : "";
   const results = (
     await env.DB.prepare(
-      `SELECT a.* FROM activities a JOIN provider_connections c ON c.id=a.connection_id WHERE ${clauses.join(" AND ")} ORDER BY a.start_time_utc DESC,a.id DESC LIMIT ?`,
+      `SELECT a.*${weatherFields} FROM activities a JOIN provider_connections c ON c.id=a.connection_id
+       ${weatherJoin} WHERE ${clauses.join(" AND ")} ORDER BY a.start_time_utc DESC,a.id DESC LIMIT ?`,
     )
       .bind(...values, limit + 1)
       .all<Activity>()

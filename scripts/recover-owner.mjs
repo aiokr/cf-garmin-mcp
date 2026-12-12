@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync, mkdirSync, unlinkSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { hashPassword } from "better-auth/crypto";
-import { configPathForTarget } from "./deploy-config.mjs";
+import { wrangler } from "./storage-common.mjs";
 
 const target = process.argv.slice(2);
 if (target.length !== 1 || !["--local", "--remote"].includes(target[0])) {
@@ -11,7 +11,6 @@ if (target.length !== 1 || !["--local", "--remote"].includes(target[0])) {
   );
   process.exit(1);
 }
-const configPath = configPathForTarget(target[0]);
 const input = JSON.parse(readFileSync(0, "utf8"));
 if (
   typeof input.password !== "string" ||
@@ -34,23 +33,11 @@ writeFileSync(
   { mode: 0o600, flag: "wx" },
 );
 try {
-  const result = spawnSync(
-    "pnpm",
-    [
-      "exec",
-      "wrangler",
-      "--config",
-      configPath,
-      "d1",
-      "execute",
-      "DB",
-      target[0],
-      "--file",
-      file.pathname,
-    ],
-    { stdio: "inherit", cwd: new URL("..", import.meta.url) },
+  console.log(
+    wrangler(["d1", "execute", "DB", "--file", fileURLToPath(file)], {
+      target: target[0],
+    }),
   );
-  process.exitCode = result.status ?? 1;
 } finally {
   unlinkSync(file);
 }

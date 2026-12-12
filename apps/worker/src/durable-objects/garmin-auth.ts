@@ -75,6 +75,7 @@ export class GarminAuth extends DurableObject<Env> {
         [
           "PROVIDER_UNAUTHORIZED",
           "PROVIDER_CREDENTIALS_REJECTED",
+          "PROVIDER_LOGIN_REJECTED",
           "PROVIDER_REAUTH_REQUIRED",
           "PROVIDER_ACCOUNT_CHANGED",
           "PROVIDER_CONFIGURATION_CHANGED",

@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, unlinkSync, mkdirSync } from "node:fs";
 import { resolve, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import {
   options,
@@ -89,7 +90,7 @@ writeFileSync(
   { mode: 0o600, flag: "wx" },
 );
 try {
-  wrangler(["d1", "execute", "DB", "--file", file.pathname], target);
+  wrangler(["d1", "execute", "DB", "--file", fileURLToPath(file)], target);
 } finally {
   unlinkSync(file);
 }

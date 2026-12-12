@@ -87,6 +87,14 @@ type SsoResponse = {
   serviceTicketId?: string;
   customerMfaInfo?: { mfaLastMethodUsed?: string };
 };
+function loginError(type?: string): ServiceError {
+  if (type === "INVALID_USERNAME_PASSWORD")
+    return new ServiceError("PROVIDER_CREDENTIALS_REJECTED", 401);
+  if (type === "CAPTCHA_REQUIRED")
+    return new ServiceError("PROVIDER_CAPTCHA_REQUIRED", 403);
+  return new ServiceError("PROVIDER_LOGIN_REJECTED", 401);
+}
+
 async function ssoResult(
   response: Response,
   region: Region,
@@ -112,11 +120,7 @@ async function ssoResult(
         region,
       },
     };
-  if (data.responseStatus?.type === "INVALID_USERNAME_PASSWORD")
-    throw new ServiceError("PROVIDER_CREDENTIALS_REJECTED", 401);
-  if (data.responseStatus?.type === "CAPTCHA_REQUIRED")
-    throw new ServiceError("PROVIDER_CAPTCHA_REQUIRED", 403);
-  throw new ServiceError("PROVIDER_LOGIN_REJECTED", 401);
+  throw loginError(data.responseStatus?.type);
 }
 async function diExchange(
   region: Region,
@@ -213,6 +217,10 @@ export async function login(env: Env): Promise<Login> {
       }),
     },
     0,
+    async (rejection) => {
+      const data = await jsonBody<SsoResponse>(rejection).catch(() => null);
+      return loginError(data?.responseStatus?.type);
+    },
   );
   return ssoResult(response, config.region, cookiesFrom(response, cookies));
 }

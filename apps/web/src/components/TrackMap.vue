@@ -14,6 +14,7 @@ const props = defineProps<{
   coordinates?: LngLat[];
   segments?: LngLat[][];
   tracks?: LngLat[][][];
+  compactAttribution?: boolean;
   tileUrl: string;
 }>();
 const element = ref<HTMLElement | null>(null),
@@ -65,7 +66,7 @@ onMounted(() => {
     const bbox = geometry.value.bounds;
     map = new Map({
       container: element.value,
-      attributionControl: false,
+      attributionControl: props.compactAttribution ? { compact: true } : false,
       bounds: bbox
         ? new LngLatBounds(
             [bbox.west, bbox.south],
