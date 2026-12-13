@@ -232,7 +232,14 @@ onMounted(load);
       aria-labelledby="weather-heading"
     >
       <div class="panel-heading"><h2 id="weather-heading">训练天气</h2></div>
-      <template v-if="activity.weather.status === 'ready'">
+      <p
+        v-if="activity.weather.source === 'qweather_now'"
+        class="weather-empty"
+        role="status"
+      >
+        尚未匹配到训练开始时段的天气
+      </p>
+      <template v-else-if="activity.weather.status === 'ready'">
         <div class="weather-content">
           <div class="weather-summary">
             <span class="weather-condition">{{
@@ -280,13 +287,21 @@ onMounted(load);
               weatherObservedAt
             }}</time></span
           >
-          <span>训练开始时间附近的逐小时历史数据</span>
+          <span v-if="activity.weather.source === 'qweather_snapshot'"
+            >训练开始附近的整点实况</span
+          >
+          <span v-else-if="activity.weather.source === 'qweather_hourly'"
+            >训练开始时段的逐小时预报</span
+          >
+          <span v-else>训练开始时段的历史天气</span>
         </footer>
       </template>
       <p v-else class="weather-empty" role="status">
         {{
           activity.weather.status === "pending"
-            ? "等待后续同步补齐历史天气（不含当天）"
+            ? activity.weather.error_code === "WEATHER_HOUR_NOT_CACHED"
+              ? "暂无训练开始附近的整点实况，次日将匹配历史天气"
+              : "尚未获取训练天气"
             : activity.weather.status === "no_location"
               ? "活动缺少地点，无法匹配天气"
               : activity.weather.status === "out_of_range"
@@ -382,10 +397,7 @@ onMounted(load);
       </div>
       <p v-else class="chart-empty">暂无分段</p>
     </section>
-    <p class="data-source">
-      Garmin · {{ new Date(activity.synced_at).toLocaleString("zh-CN") }}
-    </p></template
-  >
+  </template>
 </template>
 <style scoped>
 .back-link {

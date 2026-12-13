@@ -38,6 +38,13 @@ const messages: Record<string, string> = {
   PROVIDER_OPERATION_UNSUPPORTED:
     "官方 Garmin Personal API 不提供训练状态、VO2max 和训练准备度；请使用支持这些指标的已授权连接。",
   PROVIDER_DATA_UNAVAILABLE: "Garmin 接口或数据不可用，请检查账号区域配置。",
+  SECONDARY_MFA_REQUIRED: "次账号需要二次验证，暂不支持自动登录。",
+  SECONDARY_SAME_ACCOUNT: "主账号和次账号相同，请检查次账号区域和邮箱。",
+  SECONDARY_CONFIGURATION_INVALID: "请检查次账号的区域、邮箱和密码配置。",
+  SECONDARY_PROVIDER_CREDENTIALS_REJECTED: "次账号登录失败，请检查邮箱、密码和区域。",
+  SECONDARY_PROVIDER_LOGIN_REJECTED: "Garmin 拒绝了次账号登录，请检查账号和区域。",
+  SECONDARY_UPSTREAM_RATE_LIMITED: "次账号请求过于频繁，请稍后重试。",
+  SECONDARY_UPSTREAM_NETWORK_ERROR: "验证次账号时无法连接 Garmin，请稍后重试。",
   PROVIDER_UNAUTHORIZED: "Garmin 授权失败，请重新验证连接。",
   PROVIDER_LOGIN_REJECTED:
     "Garmin 拒绝了登录，请确认服务区域，并在对应区域的 Garmin Connect 官网验证账号和密码。",

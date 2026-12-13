@@ -128,10 +128,12 @@ export async function syncActivityPage(
   if (!Array.isArray(raw))
     throw new ServiceError("INVALID_UPSTREAM_RESPONSE", 502);
   let count = 0;
+  const activityIds: string[] = [];
   for (const value of raw) {
     const activity = mapActivity(value, APP_TIMEZONE);
     if (!activity) throw new ServiceError("INVALID_ACTIVITY_RESPONSE", 502);
     const id = activity.external_activity_id;
+    activityIds.push(id);
     // Event categorization is summary metadata, not a change to the FIT file.
     // Excluding it also preserves pre-migration hashes for existing archives.
     const { eventType: _eventType, ...fileSummary } = activity;
@@ -180,7 +182,7 @@ export async function syncActivityPage(
     }
     count++;
   }
-  return { count, hasMore: raw.length === 50 };
+  return { count, activityIds, hasMore: raw.length === 50 };
 }
 
 export async function archiveActivity(
@@ -213,10 +215,16 @@ export async function archiveActivity(
     if (track.status === "ready" && track.segments) {
       const point = decodeTrack(track.segments)[0]?.[0];
       if (point)
-        await saveWeatherLocation(env, activityId, activity.start_time_utc, {
-          startLatitude: point[1],
-          startLongitude: point[0],
-        });
+        await saveWeatherLocation(
+          env,
+          activityId,
+          activity.start_time_utc,
+          {
+            startLatitude: point[1],
+            startLongitude: point[0],
+          },
+          true,
+        );
     }
     const hash = await sha256(bytes);
     const key = `health/${row.user_id}/activities/${activity.id}/${hash}.${format}`;

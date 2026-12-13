@@ -334,7 +334,7 @@ test("existing instance resources are reused and legacy origin and schedules are
   const local = readDeployConfig(readFileSync(path, "utf8"));
   assert.equal(local.name, "my-instance");
   assert.equal(local.vars.APP_URL, undefined);
-  assert.deepEqual(local.triggers.crons, ["0,5,15,30 * * * *"]);
+  assert.deepEqual(local.triggers.crons, ["2,5,15,30 * * * *"]);
   assert.equal(local.r2_buckets[0].bucket_name, "my-private-files");
   assert.equal(local.workflows[0].name, "my-sync-workflow");
   assert.equal(
@@ -854,7 +854,7 @@ test("deployment template does not expose internal secrets as user configuration
 
 test("deployment registers only one cron covering all scheduler time slots", () => {
   const config = readDeployConfig(template);
-  assert.deepEqual(config.triggers.crons, ["0,5,15,30 * * * *"]);
+  assert.deepEqual(config.triggers.crons, ["2,5,15,30 * * * *"]);
 });
 
 test("jurisdiction settings are passed to resource creation and checked on reuse", async () => {

@@ -23,7 +23,7 @@ import {
   publicSettings,
   savePublicSettings,
 } from "../services/public-settings";
-import { providerStatus } from "../providers/garmin/config";
+import { providerStatus, secondaryStatus } from "../providers/garmin/config";
 import { garminCommand } from "../durable-objects/garmin-auth";
 import { seal } from "../lib/crypto";
 import {
@@ -303,7 +303,11 @@ apiRoutes.get("/connections", async (c) => {
   // This owner-only endpoint returns full names; presentation truncation is CSS-only.
   const connections = rows.results;
   return c.json({
-    data: { provider: providerStatus(c.env), connections },
+    data: {
+      provider: providerStatus(c.env),
+      secondary: await secondaryStatus(c.env, c.get("owner").id),
+      connections,
+    },
     requestId: c.get("requestId"),
   });
 });
@@ -361,7 +365,7 @@ apiRoutes.post("/connections", async (c) => {
 apiRoutes.post("/connections/:id/:action", async (c) => {
   const id = parsed(uuid, c.req.param("id"));
   const action = parsed(
-    z.enum(["mfa", "verify", "rotate"]),
+    z.enum(["mfa", "verify", "rotate", "verify-secondary"]),
     c.req.param("action"),
   );
   const connection = await ownerConnection(c.env, c.get("owner").id, id);
@@ -466,19 +470,32 @@ apiRoutes.post("/sync", async (c) => {
     !rangeSchema.safeParse({ start, end }).success
   )
     throw new ServiceError("DATE_RANGE_TOO_LARGE");
+  const streams =
+    value.stream === "all"
+      ? ["activities", "health", "training", "files", "devices"]
+      : [value.stream];
+  if (
+    value.stream === "all" &&
+    (await weatherSettings(c.env, connection.user_id)).enabled
+  )
+    streams.push("weather");
   const runs = [];
-  for (const stream of value.stream === "all"
-    ? ["activities", "health", "training", "files", "devices"]
-    : [value.stream]) {
+  for (const stream of streams) {
     if (
       stream === "training" &&
       connection.auth_type === "personal_api" &&
       value.stream === "all"
     )
       continue;
-    runs.push(
-      await startSync(c.env, connection, stream, start, end, value.mode),
+    const run = await startSync(
+      c.env,
+      connection,
+      stream,
+      start,
+      end,
+      value.mode,
     );
+    runs.push({ ...run, stream });
   }
   return c.json({ data: { runs }, requestId: c.get("requestId") }, 202);
 });
@@ -498,7 +515,16 @@ apiRoutes.get("/sync/runs", async (c) => {
           String(run.start_date),
           String(run.end_date),
         );
-        return { ...run, unavailable_sources: diagnostic.sources };
+        // A later sync may already have resolved a partial run's missing data.
+        const resolved =
+          run.status === "partial" &&
+          run.error_code === "PARTIAL_DATA" &&
+          !diagnostic.unavailable;
+        return {
+          ...run,
+          ...(resolved ? { status: "succeeded", error_code: null } : {}),
+          unavailable_sources: diagnostic.sources,
+        };
       }
       if (
         run.status !== "partial" ||
@@ -532,6 +558,38 @@ apiRoutes.get("/sync/runs", async (c) => {
   );
   return c.json({
     data: { items },
+    requestId: c.get("requestId"),
+  });
+});
+apiRoutes.put("/settings/secondary", async (c) => {
+  const { stream, enabled } = parsed(
+    z
+      .object({
+        stream: z.enum(["activities", "health"]),
+        enabled: z.boolean(),
+      })
+      .strict(),
+    await body(c.req),
+  );
+  const userId = c.get("owner").id;
+  const secondary = await secondaryStatus(c.env, userId);
+  const primary = providerStatus(c.env);
+  if (
+    enabled &&
+    (!primary.configured ||
+      primary.mode !== "credentials" ||
+      !secondary.region ||
+      !secondary.maskedEmail ||
+      !secondary.secretConfigured)
+  )
+    throw new ServiceError("SECONDARY_CONFIGURATION_INVALID", 409);
+  await c.env.DB.prepare(
+    `INSERT INTO secondary_upload_settings(user_id,${stream}) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET ${stream}=excluded.${stream}`,
+  )
+    .bind(userId, Number(enabled))
+    .run();
+  return c.json({
+    data: await secondaryStatus(c.env, userId),
     requestId: c.get("requestId"),
   });
 });

@@ -94,7 +94,7 @@ async function sync() {
     toasts.add("同步已开始");
     await load();
   } catch (e) {
-    toasts.add(e instanceof Error ? e.message : "同步失败", "error");
+    toasts.add(e instanceof Error ? e.message : "获取数据失败", "error");
   } finally {
     syncing.value = false;
   }
@@ -106,7 +106,6 @@ onBeforeUnmount(() => clearTimeout(timer));
 <template>
   <div class="page-heading">
     <div>
-      <span class="eyebrow">YOUR DAILY PULSE</span>
       <h1>{{ session.owner?.name }}，你好<span class="warm-dot">。</span></h1>
     </div>
     <div class="overview-actions">
@@ -114,15 +113,16 @@ onBeforeUnmount(() => clearTimeout(timer));
         <Button
           v-if="connections.connected"
           class="button secondary"
+          title="获取佳明及天气数据"
           :disabled="syncing"
           @click="sync"
           ><Icon name="download" :size="16" />{{
-            syncing ? "提交中…" : "同步 Garmin"
+            syncing ? "获取中…" : "获取数据"
           }}</Button
         >
       </div>
       <p class="data-source">
-        <span class="status-dot" />Garmin ·
+        <span class="status-dot" />
         {{
           data?.freshness.lastSuccessfulSync
             ? `上次同步 ${new Date(data.freshness.lastSuccessfulSync).toLocaleString("zh-CN")}`

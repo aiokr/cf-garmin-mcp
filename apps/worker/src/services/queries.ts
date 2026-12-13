@@ -218,10 +218,10 @@ export async function activityPage(
     values.push(cursor.date, cursor.date, cursor.id);
   }
   const weatherFields = options.weather
-    ? ", w.temperature_c, w.weather_text, w.weather_code, w.wind_degrees, w.wind_direction, w.wind_speed_kmh, w.wind_scale"
+    ? ", w.source AS weather_source, w.temperature_c, w.weather_text, w.weather_code, w.wind_degrees, w.wind_direction, w.wind_speed_kmh, w.wind_scale"
     : "";
   const weatherJoin = options.weather
-    ? "LEFT JOIN activity_weather w ON w.activity_id=a.id AND w.status='ready'"
+    ? "LEFT JOIN activity_weather w ON w.activity_id=a.id AND w.status='ready' AND w.source<>'qweather_now'"
     : "";
   const results = (
     await env.DB.prepare(

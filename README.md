@@ -66,11 +66,11 @@
 
 ### 和风天气绑定（可选）
 
-部署并登录后，在「设置 → 和风天气」填写控制台的专属 API Host（仅主机名）与 API Key，开启「同步训练天气」。账号需要 GeoAPI 城市搜索和天气时光机的调用权限；[和风天气文档](https://dev.qweather.com/docs/)说明接口权限、费用和额度。API Key 使用实例的 `PROVIDER_ENCRYPTION_KEY` 加密存入 D1，不会回传前端；更换 Host 时必须重新填写 Key。解除绑定会删除凭据及缓存，保留已入库天气。
+部署并登录后，在「设置 → 和风天气」填写控制台的专属 API Host（仅主机名）与 API Key，保存后自动同步天气。账号需要 GeoAPI 城市搜索、城市实时天气和天气时光机的调用权限。日历预报还需要城市每日预报权限。[和风天气文档](https://dev.qweather.com/docs/)说明接口权限、费用和额度。API Key 使用实例的 `PROVIDER_ENCRYPTION_KEY` 加密存入 D1，不会回传前端。更换 Host 时必须重新填写 Key。解除绑定会删除凭据及缓存，保留已入库天气。
 
-自动活动同步与原始文件归档后会排队运行独立的「训练天气」任务；Cron 每半小时检查最近 11 天活动，失败请求至少间隔 6 小时重试，每批最多 200 条。以 Garmin 活动起点为位置，缺失时在归档 FIT / GPX 时取第一个有效轨迹点。由 GeoAPI 获取城市和时区，再按城市当地日期查询历史天气，选取离训练开始时间最近且相差不超过 1 小时的数据。这里是城市级历史再分析数据，不是运动传感器实测或整场训练平均。
+同步 Garmin 活动时，系统在任务完成前按活动起点查询并写入天气。缺少起点时，归档 FIT / GPX 会使用第一个有效轨迹点。GeoAPI 提供城市和时区。Cron 每小时 02 分检查最近 11 天的活动，每批最多 200 条，失败请求至少间隔 6 小时自动重试。
 
-[天气时光机](https://dev.qweather.com/docs/api/time-machine/time-machine-weather/)仅支持最近 10 天且不含当天：当天活动等待后续同步补齐，超期或没有地点的活动记录原因，不使用实时天气或预报替代。首次绑定不会补齐超过接口范围的旧训练；范围内已有活动可等待下次同步或点击「立即同步」。接口失败不影响 Garmin 活动和原始文件保存。
+每小时 02 分按最近一次已定位的训练城市缓存实时天气。当日活动取开始时间相邻两个整点中最近的可用实况（`source=qweather_snapshot`），等距时取较早者，保留实际观测时间。首次使用或异地训练缺少相邻实况时等待历史数据。次日按训练地点当地时间，用[天气时光机](https://dev.qweather.com/docs/api/time-machine/time-machine-weather/)返回的开始所在小时数据（`source=qweather`）替换，并清理该城市当天的整点缓存。每日预报按城市和当地日期缓存，后台保留未来 10 天预报，日历显示今天及未来 7 天。天气服务失败不影响 Garmin 活动和文件保存。
 
 新增迁移 `apps/worker/migrations/20261210-001.sql` 创建 `weather_settings`、`activity_weather` 和 `weather_cache`。训练天气记录温度（°C）、相对湿度（%）、风向/角度、风力等级、风速（km/h）、天气文字/代码、匹配时刻、来源及许可元数据。历史天气按城市/日期缓存 24 小时；GeoAPI 地理信息不缓存。补录历史可选择「训练天气」，主动补录/重试不受自动同步的 6 小时间隔限制。活动详情及 MCP `get_activity` 的 `weather` 字段可读取数据，只有 `status=ready` 时用于分析；公开主页不返回天气。此功能不要求将用户 Host、Key 或 Location ID 写入源码。
 
@@ -81,7 +81,13 @@ Cloudflare 模板从 `.dev.vars.example` 读取 Garmin Secret 提示。按 `GARM
 | 模式                  | 需要填写的 Secret                                       |
 | --------------------- | ------------------------------------------------------- |
 | `credentials`（默认） | `GARMIN_EMAIL` + `GARMIN_PASSWORD`，Garmin 原始账号密码 |
-| `personal_api`        | `GARMIN_PERSONAL_API_KEY`，其他 Garmin 凭据留空         |
+| `personal_api`        | `GARMIN_PERSONAL_API_KEY`，主账号邮箱和密码留空         |
+
+**可选：单向同步到第二个 Garmin 账号**
+
+保留现有主账号变量。将 `GARMIN_SECONDARY_REGION` 设为次账号所在区（`CN` 或 `GLOBAL`），在 Worker Secrets 或本地 `.dev.vars` 中成对填写 `GARMIN_SECONDARY_EMAIL` 和 `GARMIN_SECONDARY_PASSWORD`。三项留空即关闭。主账号使用 `personal_api` 时不会上传。
+
+在「设置 → 数据同步 → 上传到次账号」分别开关运动记录和健康数据。默认上传运动文件（含轨迹），健康数据默认关闭。开关适用于自动同步、手动同步和历史补录。详见[自托管说明](docs/self-hosting.md#次账号同步)。
 
 内部 `BETTER_AUTH_SECRET`（应用认证）和 `PROVIDER_ENCRYPTION_KEY`（Garmin token 加密）由 Cloudflare 部署脚本使用安全随机数自动生成，作为 Worker Secret 持久保存，不要求在模板中输入。后续部署保留已有值，不会每次构建重新生成或自动轮换；请勿删除它们。同一 Worker 的部署应串行执行，避免同时首次生成密钥。加密密钥应单独安全备份，丢失后已有 token 密文无法恢复。Secret 不写入普通 vars、Git、浏览器或构建日志。
 
@@ -260,7 +266,7 @@ pnpm run deploy
 
 准备结果只写入 `wrangler.local.jsonc`，远程迁移和发布均显式使用 `--config wrangler.local.jsonc`；本地开发和测试仍使用公共模板及 `.dev.vars`。远程备份、恢复和 Owner 密码重置也使用实例配置，缺失时直接报错，不回退到模板。升级后若公共模板增加绑定或迁移配置，需同步到已有实例配置；部署不会覆盖你的完整本地配置。
 
-部署准备会将旧版默认的四条 Cron 自动迁移为一条 `0,5,15,30 * * * *`，保留自定义或已禁用的计划。Cloudflare 免费账户的 5 条 Cron 限额由整个账户共享；若其他 Worker 已占满，仍需为本实例腾出一个名额。
+部署准备会将旧版默认 Cron 自动迁移为一条 `2,5,15,30 * * * *`，保留自定义或已禁用的计划。Cloudflare 免费账户的 5 条 Cron 限额由整个账户共享；若其他 Worker 已占满，仍需为本实例腾出一个名额。
 
 ### 5. 初始化并验证线上实例
 

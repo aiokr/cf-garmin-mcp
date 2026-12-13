@@ -212,9 +212,6 @@ watch(training, load);
 <template>
   <div class="page-heading">
     <div>
-      <span class="eyebrow">{{
-        training ? "FIND YOUR RHYTHM" : "LISTEN TO YOUR BODY"
-      }}</span>
       <h1>
         {{ training ? "训练状态" : "健康趋势" }}<span class="warm-dot">。</span>
       </h1>
@@ -259,35 +256,6 @@ watch(training, load);
         :scale="chart.scale"
         :connect-nulls="chart.connectNulls"
       />
-      <p
-        v-if="chart.key === 'vo2max' && latestVo2max"
-        class="chart-description"
-      >
-        最近记录：{{ latestVo2max.date }}
-      </p>
-      <p v-if="chart.range" class="chart-description">
-        <template v-if="chart.key === 'hrv'">
-          当天 {{ numeric(value(items.at(-1), "hrv"), 1) }} ms · 7 天平均
-          {{ numeric(value(items.at(-1), "hrv_weekly_avg"), 1) }} ms · 最佳范围
-          {{ rangeLabel(items.at(-1), chart) }} ms（个人基准）
-        </template>
-        <template v-else-if="chart.key === 'training_load'">
-          最佳范围 {{ rangeLabel(items.at(-1), chart) }}
-        </template>
-        <template v-else>
-          每日最低–最高值<span v-if="chart.key === 'stress'"
-            >，实线为平均压力</span
-          >
-        </template>
-      </p>
     </section>
   </div>
 </template>
-<style scoped>
-.chart-description {
-  padding: 0 20px 18px;
-  color: var(--text-2);
-  font-size: 11px;
-  line-height: 1.8;
-}
-</style>

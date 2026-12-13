@@ -13,7 +13,7 @@ export const router = createRouter({
     {
       path: "/dashboard",
       component: () => import("../views/Overview.vue"),
-      meta: { title: "总览", eyebrow: "YOUR DAILY PULSE" },
+      meta: { title: "总览" },
     },
     {
       path: "/dashboard/login",
@@ -28,12 +28,12 @@ export const router = createRouter({
     {
       path: "/dashboard/health",
       component: () => import("../views/Trends.vue"),
-      meta: { title: "健康趋势", eyebrow: "LISTEN TO YOUR BODY" },
+      meta: { title: "健康趋势" },
     },
     {
       path: "/dashboard/training",
       component: () => import("../views/Trends.vue"),
-      meta: { title: "训练状态", eyebrow: "FIND YOUR RHYTHM" },
+      meta: { title: "训练状态" },
     },
     {
       path: "/dashboard/activities/:id",
@@ -58,7 +58,7 @@ export const router = createRouter({
     {
       path: "/dashboard/settings",
       component: () => import("../views/Settings.vue"),
-      meta: { title: "设置", eyebrow: "MAKE IT YOURS" },
+      meta: { title: "设置" },
     },
     { path: "/:pathMatch(.*)*", redirect: "/" },
   ],

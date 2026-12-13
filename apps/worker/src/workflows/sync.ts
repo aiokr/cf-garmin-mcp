@@ -1,8 +1,8 @@
 import {
+  calendarForecast,
   weatherCandidates,
   weatherDiagnostics,
   syncActivityWeather,
-  weatherSettings,
 } from "../services/weather";
 import {
   WorkflowEntrypoint,
@@ -11,7 +11,12 @@ import {
 } from "cloudflare:workers";
 import type { Env } from "../env";
 import { pruneSyncHistory } from "../services/sync-history";
-import type { Connection } from "../durable-objects/garmin-auth";
+import { uploadSettings } from "../providers/garmin/config";
+import {
+  secondaryEnabled,
+  type UploadCounts,
+} from "../providers/garmin/secondary";
+import { garminCommand, type Connection } from "../durable-objects/garmin-auth";
 import {
   archiveActivity,
   daysBetween,
@@ -56,6 +61,8 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
       return { status: run.status };
     let count = 0;
     let partial = false;
+    let secondaryError: string | undefined;
+    let mirror = false;
     try {
       await step.do("mark-running", () =>
         this.env.DB.prepare(
@@ -84,6 +91,81 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
             activity_history_days: number;
           }>(),
       );
+      type Progress = UploadCounts & {
+        failed: number;
+        reason: string | null;
+        disabled?: boolean;
+      };
+      let progress: Progress = {
+        uploaded: 0,
+        skipped: 0,
+        failed: 0,
+        reason: null,
+      };
+      const saveProgress = async (value: Progress) => {
+        await this.env.DB.prepare(
+          "UPDATE sync_runs SET secondary_uploaded=?,secondary_skipped=?,secondary_failed=?,secondary_error=? WHERE id=? AND status='running'",
+        )
+          .bind(
+            value.uploaded,
+            value.skipped,
+            value.failed,
+            value.reason,
+            run.id,
+          )
+          .run();
+      };
+      const stream = run.stream;
+      if (
+        secondaryEnabled(this.env) &&
+        (stream === "activities" || stream === "health")
+      ) {
+        mirror = await step.do("secondary-settings", async () => {
+          const enabled = (await uploadSettings(this.env, row.user_id))[stream];
+          if (enabled) await saveProgress(progress);
+          return enabled;
+        });
+      }
+      const upload = async (
+        name: string,
+        query: { date: string } | { id: string },
+      ) => {
+        // Persist absolute totals so Workflow replay never increments a count twice.
+        progress = await this.perform(step, name, row, run, async () => {
+          const response = await garminCommand(this.env, {
+            userId: row.user_id,
+            connectionId: row.id,
+            action: "date" in query ? "mirror-wellness" : "mirror",
+            query,
+          });
+          const result = await response.json<
+            UploadCounts & { reason?: string; disabled?: boolean }
+          >();
+          const next: Progress = {
+            uploaded: progress.uploaded + result.uploaded,
+            skipped: progress.skipped + result.skipped,
+            failed: progress.failed + Number(Boolean(result.reason)),
+            reason: result.reason ?? progress.reason,
+            disabled: result.disabled,
+          };
+          await saveProgress(next);
+          return next;
+        });
+        if (progress.disabled) mirror = false;
+        if (progress.reason) {
+          partial = true;
+          secondaryError = progress.reason;
+          if (
+            ![
+              "SECONDARY_INVALID_FILE",
+              "SECONDARY_IMPORT_FAILED",
+              "SECONDARY_PROVIDER_DATA_UNAVAILABLE",
+              "SECONDARY_WELLNESS_TOO_LARGE",
+            ].includes(progress.reason)
+          )
+            mirror = false;
+        }
+      };
       if (run.stream === "activities") {
         // Bound expensive upstream searches to 30-day windows. Each page is a
         // durable Workflow step, so retries resume without losing earlier windows.
@@ -106,51 +188,16 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
                 ),
             );
             count += page.count;
+            for (const id of page.activityIds ?? []) {
+              if (!mirror) break;
+              await upload(`mirror-${window.start}-${offset}-${id}`, { id });
+            }
             if (!page.hasMore) {
               completed = true;
               break;
             }
           }
           if (!completed) throw new ServiceError("SYNC_PAGINATION_LIMIT", 413);
-        }
-      } else if (run.stream === "weather") {
-        const candidates = await step.do("weather-candidates", () =>
-          weatherCandidates(this.env, row.id, {
-            start: run.start_date,
-            end: run.end_date,
-            force: run.mode === "backfill",
-          }),
-        );
-        for (const item of candidates) {
-          const result = await this.perform(
-            step,
-            `weather-${item.id}`,
-            row,
-            run,
-            () => syncActivityWeather(this.env, row.user_id, item.id),
-          );
-          count += result.count;
-          partial ||= result.unavailable;
-          // Account-level rejections affect all locations. Avoid repeating them for every activity.
-          if (
-            "errorCode" in result &&
-            [
-              "QWEATHER_SECURITY_RESTRICTION",
-              "QWEATHER_INVALID_HOST",
-              "QWEATHER_AUTHENTICATION_FAILED",
-              "QWEATHER_FORBIDDEN",
-              "QWEATHER_INSUFFICIENT_BALANCE",
-              "QWEATHER_OVERDUE",
-              "QWEATHER_HTTP_401",
-              "QWEATHER_HTTP_403",
-              "QWEATHER_HTTP_429",
-              "QWEATHER_401",
-              "QWEATHER_402",
-              "QWEATHER_403",
-              "QWEATHER_429",
-            ].includes(result.errorCode || "")
-          )
-            break;
         }
       } else if (run.stream === "files") {
         const files = await step.do("pending-files", () =>
@@ -201,7 +248,7 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
             syncDevicesRecords(this.env, row, run.end_date),
           )
         ).count;
-      } else {
+      } else if (run.stream !== "weather") {
         for (const date of daysBetween(run.start_date, run.end_date)) {
           const result = await this.perform(
             step,
@@ -215,6 +262,8 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
           );
           count += result.count;
           partial ||= result.unavailable;
+          if (run.stream === "health" && mirror)
+            await upload(`wellness-${date}`, { date });
           if (result.unavailable)
             console.warn(
               JSON.stringify({
@@ -226,11 +275,64 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
             );
         }
       }
+      // Save weather before the activity or archive run reports completion.
+      if (["activities", "files", "weather"].includes(run.stream)) {
+        const candidates = await step.do("weather-candidates", () =>
+          weatherCandidates(this.env, row.id, {
+            start: run.start_date,
+            end: run.end_date,
+            force: run.mode === "backfill",
+          }),
+        );
+        for (const item of candidates) {
+          const result = await this.perform(
+            step,
+            `weather-${item.id}`,
+            row,
+            run,
+            () => syncActivityWeather(this.env, row.user_id, item.id),
+          );
+          if (run.stream === "weather") count += result.count;
+          // Account-level rejections affect all locations. Avoid repeating them for every activity.
+          if (
+            "errorCode" in result &&
+            [
+              "QWEATHER_SECURITY_RESTRICTION",
+              "QWEATHER_INVALID_HOST",
+              "QWEATHER_AUTHENTICATION_FAILED",
+              "QWEATHER_FORBIDDEN",
+              "QWEATHER_INSUFFICIENT_BALANCE",
+              "QWEATHER_OVERDUE",
+              "QWEATHER_HTTP_401",
+              "QWEATHER_HTTP_403",
+              "QWEATHER_HTTP_429",
+              "QWEATHER_401",
+              "QWEATHER_402",
+              "QWEATHER_403",
+              "QWEATHER_429",
+            ].includes(result.errorCode || "")
+          )
+            break;
+        }
+      }
       if (run.stream === "weather") {
+        await step.do("cache-daily-forecast", async () => {
+          try {
+            await calendarForecast(this.env, row.user_id);
+          } catch (error) {
+            console.warn(
+              JSON.stringify({
+                event: "daily_forecast_failed",
+                code: safeCode(error),
+              }),
+            );
+          }
+          return true;
+        });
         const diagnostic = await step.do("weather-coverage", () =>
           weatherDiagnostics(this.env, row.id, run.start_date, run.end_date),
         );
-        partial ||= diagnostic.unavailable;
+        partial = diagnostic.unavailable;
       }
       await step.do("commit-checkpoint", async () => {
         const now = new Date().toISOString();
@@ -262,26 +364,13 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { runId: string }> {
             count,
             now,
             now,
-            partial ? "PARTIAL_DATA" : null,
+            secondaryError ?? (partial ? "PARTIAL_DATA" : null),
             run.id,
           ),
         );
         await this.env.DB.batch(statements);
         return true;
       });
-      if (["activities", "files"].includes(run.stream))
-        await step.do("queue-weather", async () =>
-          !(await weatherSettings(this.env, row.user_id)).enabled
-            ? { queued: false }
-            : startSync(
-                this.env,
-                row,
-                "weather",
-                run.start_date,
-                run.end_date,
-                run.mode,
-              ).catch(() => ({ queued: false })),
-        );
       if (run.stream === "activities" && settings?.archive_fit !== 0)
         await step.do("queue-fit", () =>
           startSync(this.env, row, "files", run.start_date, run.end_date).catch(

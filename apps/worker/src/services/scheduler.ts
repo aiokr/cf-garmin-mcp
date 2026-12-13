@@ -1,4 +1,4 @@
-import { weatherSettings } from "./weather";
+import { cacheHourlyWeather, weatherSettings } from "./weather";
 import { APP_TIMEZONE } from "../config";
 import type { Env } from "../env";
 import type { Connection } from "../durable-objects/garmin-auth";
@@ -37,22 +37,25 @@ export async function runScheduled(env: Env, scheduledTime: number) {
   const weeklyMaintenance =
     time.getUTCDay() === 0 && hour === 2 && minute === 30;
   const streams: string[] = [];
-  if (minute === 0 || minute === 30)
-    streams.push("activities", "files", "weather");
+  if (minute === 2) streams.push("activities", "files", "weather");
   if (minute === 5) streams.push("health");
   if (hour === 2 && minute === 15) streams.push("training");
-  // Sunday maintenance coincides with the half-hour activity/FIT sync.
   if (weeklyMaintenance) streams.push("devices");
   if (!streams.length) return;
 
   await reconcileRuns(env);
   await pruneSyncHistory(env);
   if (weeklyMaintenance) await repairArchives(env);
-  if (minute === 0 || minute === 30) {
+  if (minute === 2) {
     const owners = await env.DB.prepare(
       "SELECT u.id AS user_id FROM user u LEFT JOIN owner_settings s ON s.user_id=u.id WHERE COALESCE(s.auto_sync,1)=1",
     ).all<{ user_id: string }>();
     for (const owner of owners.results) {
+      try {
+        await cacheHourlyWeather(env, owner.user_id, scheduledTime);
+      } catch {
+        console.warn(JSON.stringify({ event: "hourly_weather_failed" }));
+      }
       if ((await trackCandidates(env, owner.user_id)).length) {
         try {
           await startTracks(env, owner.user_id);

@@ -36,15 +36,15 @@ afterEach(() => vi.useRealTimers());
 
 describe("single-cron scheduler", () => {
   it.each([
-    ["2026-11-27T01:00:00Z", ["activities", "files"], false],
-    ["2026-11-27T01:30:00Z", ["activities", "files"], false],
+    ["2026-11-27T01:02:00Z", ["activities", "files"], false],
+    ["2026-11-27T01:30:00Z", [], false],
     ["2026-11-27T01:05:00Z", ["health"], false],
     ["2026-11-27T02:15:00Z", ["training"], false],
     ["2026-11-27T03:15:00Z", [], false],
-    ["2026-11-29T02:30:00Z", ["activities", "files", "devices"], true],
-    ["2026-11-29T03:30:00Z", ["activities", "files"], false],
+    ["2026-11-29T02:30:00Z", ["devices"], true],
+    ["2026-11-29T03:30:00Z", [], false],
     // Sunday in Shanghai is still Saturday UTC; maintenance must not run yet.
-    ["2026-11-29T02:30:00+08:00", ["activities", "files"], false],
+    ["2026-11-29T02:30:00+08:00", [], false],
   ] as const)("dispatches the UTC slot %s", async (time, streams, repair) => {
     // Actual delivery happens later, on a different day and outside the due slot.
     vi.useFakeTimers();

@@ -17,4 +17,8 @@ export interface Env {
   GARMIN_PERSONAL_API_KEY?: string;
   GARMIN_EMAIL?: string;
   GARMIN_PASSWORD?: string;
+  GARMIN_SYNC_WELLNESS?: string;
+  GARMIN_SECONDARY_REGION?: string;
+  GARMIN_SECONDARY_EMAIL?: string;
+  GARMIN_SECONDARY_PASSWORD?: string;
 }

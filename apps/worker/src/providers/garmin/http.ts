@@ -47,6 +47,7 @@ export async function upstream(
   init: RequestInit = {},
   attempts = 2,
   onUnauthorized?: (response: Response) => Promise<ServiceError>,
+  acceptedStatuses: number[] = [],
 ): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     let response: Response;
@@ -63,7 +64,7 @@ export async function upstream(
       }
       throw new ServiceError("UPSTREAM_NETWORK_ERROR", 502);
     }
-    if (response.ok) return response;
+    if (response.ok || acceptedStatuses.includes(response.status)) return response;
     const status = response.status;
     const retryValue = response.headers.get("Retry-After");
     const seconds = retryValue

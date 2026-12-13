@@ -52,6 +52,18 @@
       "GARMIN_PERSONAL_API_KEY": {
         "description": "仅 personal_api 模式填写；credentials 模式留空。使用 Garmin Personal API Key，不是本项目的 MCP PAT。"
       },
+      "GARMIN_SYNC_WELLNESS": {
+        "description": "默认 false。设为 true 时将每日健康 FIT 文件上传到已绑定设备的次账号。"
+      },
+      "GARMIN_SECONDARY_REGION": {
+        "description": "可选，次账号区域 CN 或 GLOBAL。双账号密码模式会向次账号上传运动活动。"
+      },
+      "GARMIN_SECONDARY_EMAIL": {
+        "description": "可选，次账号邮箱，与次账号密码和区域一起配置。"
+      },
+      "GARMIN_SECONDARY_PASSWORD": {
+        "description": "可选，次账号原始密码。"
+      },
       "GARMIN_EMAIL": {
         "description": "仅 credentials 模式填写 Garmin 邮箱，同时填写 GARMIN_PASSWORD；personal_api 模式留空。"
       },

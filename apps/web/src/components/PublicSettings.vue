@@ -147,9 +147,7 @@ async function save() {
           首页对访客和已登录用户使用相同的公开设置。开启轨迹时优先显示轨迹缩略图；无可公开轨迹且开启心率时显示心率圆环；两项都关闭时隐藏缩略图。
         </p>
         <h3>隐私位置</h3>
-        <p class="hint">
-          设置圆心和半径。仅裁掉落在隐私范围内的起点、终点连续路段；中途经过保留。位置名称和坐标仅自己可见，原始轨迹不修改。
-        </p>
+
         <PrivacyLocationMap
           :latitude="draft.latitude"
           :longitude="draft.longitude"
@@ -241,73 +239,18 @@ async function save() {
     </div>
   </section>
 </template>
+<style scoped src="../components/toggle-row.css"></style>
 <style scoped>
-.public-settings-body {
-  padding: 0 24px 24px;
-}
 fieldset {
   border: 0;
   padding: 0;
   min-width: 0;
-}
-.toggle-row {
-  display: flex;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  min-height: 52px;
-  margin-bottom: 0;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--border-1);
-  font-size: 13px;
 }
 .public-title-field {
   display: grid;
   gap: 8px;
   margin: 16px 0;
   font-size: 13px;
-}
-.toggle-row input {
-  appearance: none;
-  flex-shrink: 0;
-  width: 36px;
-  height: 20px;
-  margin: 0;
-  padding: 2px;
-  border: 1px solid var(--border-2);
-  border-radius: 999px;
-  background: var(--neutral-300);
-  cursor: pointer;
-  transition:
-    background 160ms,
-    border-color 160ms;
-}
-.toggle-row input::before {
-  content: "";
-  display: block;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #fff;
-  transition: transform 160ms;
-}
-.toggle-row input:checked {
-  background: var(--primary-500);
-  border-color: var(--primary-500);
-}
-.toggle-row input:checked::before {
-  transform: translateX(16px);
-}
-.toggle-row input:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-@media (prefers-reduced-motion: reduce) {
-  .toggle-row input,
-  .toggle-row input::before {
-    transition: none;
-  }
 }
 h3 {
   margin: 24px 0 8px;
@@ -365,9 +308,6 @@ p[role] {
 @media (max-width: 600px) {
   .zone-form {
     grid-template-columns: 1fr;
-  }
-  .public-settings-body {
-    padding: 0 16px 20px;
   }
 }
 </style>

@@ -191,7 +191,7 @@ function tools(env: Env): Tool[] {
     {
       name: "get_activity",
       description:
-        "Read one synchronized activity summary with stored historical weather (temperature in Celsius, humidity in percent, wind speed in km/h, wind direction and scale, conditions, observed_at and status). Weather represents the nearest hour to the activity start, not a whole-workout average. No coordinates or unauthorized health fields.",
+        "Read a synchronized activity with stored weather (Celsius, humidity %, wind km/h, direction, scale, conditions, observed_at and status). For ready weather, qweather_snapshot is the nearest hourly observation (observed_at is the provider time), qweather_hourly is a legacy forecast for the local start hour and qweather is historical weather for that hour. Legacy qweather_now records describe sync time only. No coordinates or unauthorized health fields.",
       scopes: ["activities:read"],
       schema: activityId,
       run: async (input, principal) =>

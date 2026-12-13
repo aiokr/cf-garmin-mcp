@@ -11,7 +11,6 @@ import { object, text, number } from "../providers/garmin/mapper";
 export const weatherSettingsSchema = z.object({
   api_host: z.string().trim().min(1),
   api_key: z.string().optional(),
-  enabled: z.boolean(),
 });
 type Settings = { api_host: string; encrypted_key: string; enabled: number };
 const context = (userId: string) => ({
@@ -54,13 +53,7 @@ export async function saveWeatherSettings(
   await env.DB.prepare(
     "INSERT INTO weather_settings (user_id,api_host,encrypted_key,enabled,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET api_host=excluded.api_host,encrypted_key=excluded.encrypted_key,enabled=excluded.enabled,updated_at=excluded.updated_at",
   )
-    .bind(
-      userId,
-      input.api_host,
-      key,
-      Number(input.enabled),
-      new Date().toISOString(),
-    )
+    .bind(userId, input.api_host, key, 1, new Date().toISOString())
     .run();
   await env.DB.prepare("DELETE FROM weather_cache WHERE user_id=?")
     .bind(userId)
@@ -72,6 +65,7 @@ export async function saveWeatherLocation(
   id: string,
   start: string,
   raw: unknown,
+  fallback = false,
 ) {
   const value = object(raw),
     summary = object(value.summaryDTO);
@@ -85,10 +79,12 @@ export async function saveWeatherLocation(
     !(lat === 0 && lon === 0);
   await env.DB.prepare(
     `INSERT INTO activity_weather (activity_id,activity_start_utc,latitude,longitude) VALUES (?,?,?,?) ON CONFLICT(activity_id) DO UPDATE SET
+    attempted_at=CASE WHEN activity_start_utc<>excluded.activity_start_utc OR (excluded.latitude IS NOT NULL AND (latitude IS NOT excluded.latitude OR longitude IS NOT excluded.longitude)) THEN NULL ELSE attempted_at END,
     status=CASE WHEN activity_start_utc<>excluded.activity_start_utc OR (excluded.latitude IS NOT NULL AND (latitude IS NOT excluded.latitude OR longitude IS NOT excluded.longitude)) THEN 'pending' WHEN status='no_location' AND excluded.latitude IS NOT NULL THEN 'pending' ELSE status END,
-    activity_start_utc=excluded.activity_start_utc,latitude=COALESCE(excluded.latitude,latitude),longitude=COALESCE(excluded.longitude,longitude)`,
+    activity_start_utc=excluded.activity_start_utc,latitude=COALESCE(excluded.latitude,latitude),longitude=COALESCE(excluded.longitude,longitude)
+    WHERE ?=0 OR latitude IS NULL OR longitude IS NULL`,
   )
-    .bind(id, start, valid ? lat : null, valid ? lon : null)
+    .bind(id, start, valid ? lat : null, valid ? lon : null, Number(fallback))
     .run();
 }
 export async function activityWeather(env: Env, id: string) {
@@ -227,11 +223,17 @@ export async function weatherCandidates(
     .bind(connectionId, new Date(Date.now() - 11 * 86400_000).toISOString())
     .run();
   await env.DB.prepare(
-    "DELETE FROM weather_cache WHERE cache_key LIKE 'geo:%'",
-  ).run();
+    "DELETE FROM weather_cache WHERE cache_key LIKE 'geo:%' OR cache_key LIKE 'hourly:%' OR expires_at<=?",
+  )
+    .bind(new Date().toISOString())
+    .run();
   return (
     await env.DB.prepare(
-      `SELECT a.id FROM activities a LEFT JOIN activity_weather w ON w.activity_id=a.id WHERE a.connection_id=? AND a.start_time_utc>=? AND a.local_date>=? AND a.local_date<=? AND (w.status IS NULL OR w.status IN ('pending','error','no_location')) AND (? OR w.attempted_at IS NULL OR w.attempted_at<?) ORDER BY a.start_time_utc LIMIT 200`,
+      `SELECT a.id FROM activities a LEFT JOIN activity_weather w ON w.activity_id=a.id
+       WHERE a.connection_id=? AND a.start_time_utc>=? AND a.local_date>=? AND a.local_date<=?
+       AND (w.status IS NULL OR w.status IN ('pending','error','no_location') OR (w.status='ready' AND w.source IN ('qweather_now','qweather_hourly','qweather_snapshot')))
+       AND (? OR w.attempted_at IS NULL OR w.source='qweather_now' OR w.error_code='WEATHER_WAITING_FOR_HISTORY' OR ((w.source IN ('qweather_hourly','qweather_snapshot') OR w.error_code='WEATHER_HOUR_NOT_CACHED') AND w.attempted_at<?) OR w.attempted_at<?)
+       ORDER BY a.start_time_utc DESC LIMIT 200`,
     )
       .bind(
         connectionId,
@@ -239,6 +241,7 @@ export async function weatherCandidates(
         options.start || "0001-01-01",
         options.end || "9999-12-31",
         Number(Boolean(options.force)),
+        new Date(Math.floor(Date.now() / hourMs) * hourMs).toISOString(),
         new Date(Date.now() - 6 * 3600_000).toISOString(),
       )
       .all<{ id: string }>()
@@ -249,36 +252,113 @@ const numeric = (value: unknown, min: number, max: number) => {
   const n = Number(value);
   return Number.isFinite(n) && n >= min && n <= max ? n : null;
 };
+async function latestWeatherCity(env: Env, userId: string) {
+  return env.DB.prepare(
+    `SELECT s.api_host,s.encrypted_key,s.enabled,w.location_id,w.location_name,w.timezone
+     FROM weather_settings s JOIN provider_connections c ON c.user_id=s.user_id
+     JOIN activities a ON a.connection_id=c.id JOIN activity_weather w ON w.activity_id=a.id
+     WHERE s.user_id=? AND s.enabled=1 AND (w.status='ready' OR w.error_code='WEATHER_HOUR_NOT_CACHED') AND w.location_id IS NOT NULL
+     ORDER BY a.start_time_utc DESC LIMIT 1`,
+  )
+    .bind(userId)
+    .first<
+      Settings & {
+        location_id: string;
+        location_name: string | null;
+        timezone: string | null;
+      }
+    >();
+}
+
+const hourMs = 3600_000;
+const slotKey = (host: string, city: string, slot: number) =>
+  `observation:${host}:${city}:${new Date(slot).toISOString()}`;
+
+export async function cacheHourlyWeather(
+  env: Env,
+  userId: string,
+  scheduledTime: number,
+) {
+  const city = await latestWeatherCity(env, userId);
+  if (!city) return;
+  const slot = Math.floor(scheduledTime / hourMs) * hourMs;
+  if (Date.now() >= slot + hourMs) return;
+  await cached(
+    env,
+    userId,
+    slotKey(city.api_host, city.location_id, slot),
+    async () => {
+      const data = await request(
+        city,
+        await open<string>(env, context(userId), city.encrypted_key),
+        "/v7/weather/now",
+        { location: city.location_id, unit: "m", lang: "zh" },
+      );
+      const observed = Date.parse(text(object(data.now).obsTime));
+      if (!Number.isFinite(observed) || Math.abs(observed - slot) >= hourMs)
+        throw new ServiceError("QWEATHER_INVALID_RESPONSE", 502);
+      const localDate = new Intl.DateTimeFormat("en-CA", {
+        timeZone: city.timezone || "UTC",
+      }).format(new Date(slot));
+      return { ...data, localDate };
+    },
+    48 * hourMs,
+  );
+}
+
+async function nearestObservation(
+  env: Env,
+  userId: string,
+  host: string,
+  city: string,
+  start: string,
+) {
+  const target = Date.parse(start);
+  const before = Math.floor(target / hourMs) * hourMs;
+  const slots = [before, before + hourMs]
+    .filter((t) => Math.abs(t - target) < hourMs)
+    .sort((a, b) => Math.abs(a - target) - Math.abs(b - target));
+  const keys = slots.map((t) => slotKey(host, city, t));
+  const rows = await env.DB.prepare(
+    "SELECT cache_key,payload FROM weather_cache WHERE user_id=? AND cache_key IN (?,?) AND expires_at>?",
+  )
+    .bind(userId, keys[0], keys[1] ?? null, new Date().toISOString())
+    .all<{ cache_key: string; payload: string }>();
+  for (const key of keys) {
+    const row = rows.results.find((r) => r.cache_key === key);
+    if (!row) continue;
+    const data = object(JSON.parse(row.payload));
+    const observation = object(data.now);
+    return { data, hour: { ...observation, time: text(observation.obsTime) } };
+  }
+  return null;
+}
+
 export async function calendarForecast(
   env: Env,
   userId: string,
 ): Promise<DailyForecast[]> {
-  const settings = await env.DB.prepare(
-    `SELECT s.api_host,s.encrypted_key,s.enabled,w.location_id,w.location_name
-     FROM weather_settings s JOIN provider_connections c ON c.user_id=s.user_id
-     JOIN activities a ON a.connection_id=c.id JOIN activity_weather w ON w.activity_id=a.id
-     WHERE s.user_id=? AND s.enabled=1 AND w.status='ready' AND w.location_id IS NOT NULL
-     ORDER BY a.start_time_utc DESC LIMIT 1`,
-  )
-    .bind(userId)
-    .first<Settings & { location_id: string; location_name: string | null }>();
+  const settings = await latestWeatherCity(env, userId);
   if (!settings?.location_id) return [];
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: settings.timezone || "UTC",
+  }).format(new Date());
   const data = await cached(
     env,
     userId,
-    `forecast:${settings.api_host}:${settings.location_id}`,
+    `forecast:${today}:${settings.api_host}:${settings.location_id}`,
     async () =>
       request(
         settings,
         await open<string>(env, context(userId), settings.encrypted_key),
-        "/v7/weather/7d",
+        "/v7/weather/15d",
         { location: settings.location_id, unit: "m", lang: "zh" },
       ),
-    3600_000,
+    24 * hourMs,
   );
   if (!Array.isArray(data.daily))
     throw new ServiceError("QWEATHER_INVALID_RESPONSE", 502);
-  return data.daily.slice(0, 7).flatMap((value) => {
+  return data.daily.slice(0, 11).flatMap((value) => {
     const day = object(value);
     const low = numeric(day.tempMin, -100, 70);
     const high = numeric(day.tempMax, -100, 70);
@@ -352,7 +432,7 @@ export function matchWeatherHour(
     hours
       .map(object)
       .flatMap((hour) => {
-        const time = text(hour.time);
+        const time = text(hour.fxTime ?? hour.time);
         if (/(?:Z|[+-]\d{2}:\d{2})$/.test(time)) {
           const instant = Date.parse(time);
           return Number.isFinite(instant)
@@ -370,7 +450,15 @@ export function matchWeatherHour(
             time: new Date(instant).toISOString(),
           }));
       })
-      .filter((hour) => Math.abs(Date.parse(hour.time) - target) <= 3600_000)
+      .filter((hour) => {
+        const instant = Date.parse(hour.time);
+        return (
+          instant <= target &&
+          target - instant < 3600_000 &&
+          Math.floor(localEpoch(instant) / 3600_000) ===
+            Math.floor(localEpoch(target) / 3600_000)
+        );
+      })
       .sort(
         (a, b) =>
           Math.abs(Date.parse(a.time) - target) -
@@ -405,20 +493,22 @@ export async function weatherDiagnostics(
     QWEATHER_REDIRECTED: "和风天气返回重定向，请核对 API Host",
     QWEATHER_INVALID_RESPONSE: "和风天气返回的数据无法解析",
     QWEATHER_HOUR_UNAVAILABLE: "历史数据中未找到训练开始时间附近的天气",
-    WEATHER_WAITING_FOR_HISTORY: "当天历史天气尚未提供，等待后续同步",
-    WEATHER_HISTORY_OUT_OF_RANGE: "超出最近 10 天的历史天气范围",
-    WEATHER_NO_LOCATION: "活动没有可用地点",
   };
+  const issues = rows.results.filter(
+    (row) =>
+      row.status === "error" ||
+      (row.status === "pending" &&
+        row.error_code !== "WEATHER_WAITING_FOR_HISTORY" &&
+        row.error_code !== "WEATHER_HOUR_NOT_CACHED"),
+  );
   return {
-    unavailable: rows.results.some((row) =>
-      ["error", "pending"].includes(row.status),
-    ),
-    sources: rows.results.length
-      ? rows.results.map(
-          (row) =>
-            `${row.error_code ? descriptions[row.error_code] || row.error_code : row.status === "ready" ? "已有训练天气" : row.status === "no_location" ? "活动没有可用地点" : "尚有活动天气未获取"}（${row.count} 条）`,
-        )
-      : ["该日期范围没有已同步活动"],
+    unavailable: issues.length > 0,
+    sources: issues.map(({ error_code, count }) => {
+      const reason = error_code
+        ? descriptions[error_code] || error_code
+        : "尚有活动天气未获取";
+      return `${reason}（${count} 条）`;
+    }),
   };
 }
 export async function syncActivityWeather(
@@ -433,7 +523,7 @@ export async function syncActivityWeather(
     .first<Settings>();
   if (!settings) return { count: 0, unavailable: false };
   const row = await env.DB.prepare(
-    "SELECT a.start_time_utc,w.latitude,w.longitude,w.status FROM activities a JOIN provider_connections c ON c.id=a.connection_id LEFT JOIN activity_weather w ON w.activity_id=a.id WHERE a.id=? AND c.user_id=?",
+    "SELECT a.start_time_utc,w.latitude,w.longitude,w.status,w.source,w.timezone,w.location_id,w.location_name,w.observed_at,w.attempted_at FROM activities a JOIN provider_connections c ON c.id=a.connection_id LEFT JOIN activity_weather w ON w.activity_id=a.id WHERE a.id=? AND c.user_id=?",
   )
     .bind(id, userId)
     .first<{
@@ -441,9 +531,22 @@ export async function syncActivityWeather(
       latitude: number | null;
       longitude: number | null;
       status: string | null;
+      source: string | null;
+      timezone: string | null;
+      location_id: string | null;
+      location_name: string | null;
+      observed_at: string | null;
+      attempted_at: string | null;
     }>();
-  if (!row || row.status === "ready") return { count: 0, unavailable: false };
+  if (!row) return { count: 0, unavailable: false };
   const now = new Date().toISOString();
+  if (
+    row.status === "ready" &&
+    !["qweather_now", "qweather_hourly", "qweather_snapshot"].includes(
+      row.source || "",
+    )
+  )
+    return { count: 0, unavailable: false };
   await env.DB.prepare(
     "INSERT INTO activity_weather (activity_id,activity_start_utc) VALUES (?,?) ON CONFLICT(activity_id) DO NOTHING",
   )
@@ -451,9 +554,9 @@ export async function syncActivityWeather(
     .run();
   const state = async (status: string, code: string | null = null) => {
     await env.DB.prepare(
-      "UPDATE activity_weather SET status=?,error_code=?,attempted_at=? WHERE activity_id=?",
+      "UPDATE activity_weather SET status=?,error_code=?,attempted_at=? WHERE activity_id=? AND status<>'ready' AND activity_start_utc=?",
     )
-      .bind(status, code, now, id)
+      .bind(status, code, now, id, row.start_time_utc)
       .run();
     return { count: 0, unavailable: status === "error", errorCode: code };
   };
@@ -469,10 +572,17 @@ export async function syncActivityWeather(
         if (point && Number.isFinite(point[0]) && Number.isFinite(point[1])) {
           row.longitude = point[0];
           row.latitude = point[1];
-          await saveWeatherLocation(env, id, row.start_time_utc, {
-            startLatitude: point[1],
-            startLongitude: point[0],
-          });
+          await saveWeatherLocation(
+            env,
+            id,
+            row.start_time_utc,
+            {
+              startLatitude: point[1],
+              startLongitude: point[0],
+            },
+            true,
+          );
+          row.attempted_at = null;
         }
       } catch {
         /* An unusable derived route is not a weather location. */
@@ -481,7 +591,14 @@ export async function syncActivityWeather(
     if (row.latitude === null || row.longitude === null)
       return state("no_location", "WEATHER_NO_LOCATION");
   }
-  // No historical endpoint for today. Do not substitute forecasts or current conditions.
+  // Activity, archive and scheduled weather jobs can overlap. Claim this attempt
+  // before calling the provider, without replacing an existing observation.
+  const claim = await env.DB.prepare(
+    "UPDATE activity_weather SET attempted_at=?,error_code=NULL WHERE activity_id=? AND activity_start_utc=? AND attempted_at IS ? AND (status<>'ready' OR source IN ('qweather_now','qweather_hourly','qweather_snapshot'))",
+  )
+    .bind(now, id, row.start_time_utc, row.attempted_at)
+    .run();
+  if (!claim.meta.changes) return { count: 0, unavailable: false };
   try {
     const key = await open<string>(
       env,
@@ -489,11 +606,22 @@ export async function syncActivityWeather(
       settings.encrypted_key,
     );
     const coords = `${row.longitude.toFixed(2)},${row.latitude.toFixed(2)}`;
-    const geo = await request(settings, key, "/geo/v2/city/lookup", {
-      location: coords,
-      number: "1",
-      lang: "zh",
-    });
+    const geo =
+      row.location_id && row.timezone && row.attempted_at
+        ? {
+            location: [
+              {
+                id: row.location_id,
+                name: row.location_name,
+                tz: row.timezone,
+              },
+            ],
+          }
+        : await request(settings, key, "/geo/v2/city/lookup", {
+            location: coords,
+            number: "1",
+            lang: "zh",
+          });
     const location = object(
       Array.isArray(geo.location) ? geo.location[0] : null,
     );
@@ -508,29 +636,76 @@ export async function syncActivityWeather(
     const date = formatter.format(new Date(row.start_time_utc));
     const today = formatter.format(new Date());
     const age = (Date.parse(today) - Date.parse(date)) / 86400_000;
-    if (age < 1) return state("pending", "WEATHER_WAITING_FOR_HISTORY");
+    if (age < 0) return state("pending");
     if (age > 10) return state("out_of_range", "WEATHER_HISTORY_OUT_OF_RANGE");
-    const data = await cached(
-      env,
-      userId,
-      `history:${settings.api_host}:${location.id}:${date}`,
-      () =>
-        request(settings, key, "/v7/historical/weather", {
-          location: text(location.id),
-          date: date.replaceAll("-", ""),
-          unit: "m",
-          lang: "zh",
-        }),
-    );
-    const hour = matchWeatherHour(
-      data.weatherHourly,
-      row.start_time_utc,
-      text(location.tz),
-    );
-    if (!hour) throw new ServiceError("QWEATHER_HOUR_UNAVAILABLE", 502);
+    let data: Record<string, unknown>;
+    let hour: ReturnType<typeof matchWeatherHour> = null;
+    if (age === 0) {
+      const match = await nearestObservation(
+        env,
+        userId,
+        settings.api_host,
+        text(location.id),
+        row.start_time_utc,
+      );
+      if (!match) {
+        await env.DB.prepare(
+          `UPDATE activity_weather SET status='pending',source='qweather',error_code='WEATHER_HOUR_NOT_CACHED',
+           location_id=?,location_name=?,timezone=?,observed_at=NULL,temperature_c=NULL,humidity_pct=NULL,
+           wind_direction=NULL,wind_degrees=NULL,wind_scale=NULL,wind_speed_kmh=NULL,weather_text=NULL,weather_code=NULL,
+           fx_link=NULL,attribution=NULL,fetched_at=NULL WHERE activity_id=? AND attempted_at=? AND (status<>'ready' OR source IN ('qweather_now','qweather_hourly'))`,
+        )
+          .bind(
+            text(location.id),
+            text(location.name),
+            text(location.tz),
+            id,
+            now,
+          )
+          .run();
+        return { count: 0, unavailable: false };
+      }
+      if (
+        row.status === "ready" &&
+        row.source === "qweather_snapshot" &&
+        row.observed_at === new Date(match.hour.time).toISOString()
+      )
+        return { count: 0, unavailable: false };
+      data = match.data;
+      hour = match.hour;
+    } else {
+      data = await cached(
+        env,
+        userId,
+        `history:${settings.api_host}:${location.id}:${date}`,
+        () =>
+          request(settings, key, "/v7/historical/weather", {
+            location: text(location.id),
+            date: date.replaceAll("-", ""),
+            unit: "m",
+            lang: "zh",
+          }),
+      );
+      hour = matchWeatherHour(
+        data.weatherHourly,
+        row.start_time_utc,
+        text(location.tz),
+      );
+      if (!hour) {
+        // Historical data can be incomplete immediately after midnight.
+        await env.DB.prepare(
+          "DELETE FROM weather_cache WHERE user_id=? AND cache_key=?",
+        )
+          .bind(userId, `history:${settings.api_host}:${location.id}:${date}`)
+          .run();
+        throw new ServiceError("QWEATHER_HOUR_UNAVAILABLE", 502);
+      }
+    }
+    const observed = Date.parse(hour.time);
     const temp = numeric(hour.temp, -100, 70),
       humidity = numeric(hour.humidity, 0, 100);
     if (
+      !Number.isFinite(observed) ||
       temp === null ||
       humidity === null ||
       !text(hour.text) ||
@@ -539,13 +714,14 @@ export async function syncActivityWeather(
     )
       throw new ServiceError("QWEATHER_INVALID_RESPONSE", 502);
     const saved = await env.DB.prepare(
-      `UPDATE activity_weather SET status='ready',location_id=?,location_name=?,timezone=?,observed_at=?,temperature_c=?,humidity_pct=?,wind_direction=?,wind_degrees=?,wind_scale=?,wind_speed_kmh=?,weather_text=?,weather_code=?,fx_link=?,attribution=?,fetched_at=?,attempted_at=?,error_code=NULL WHERE activity_id=? AND activity_start_utc=? AND latitude=? AND longitude=? AND EXISTS(SELECT 1 FROM weather_settings WHERE user_id=? AND enabled=1 AND encrypted_key=?)`,
+      `UPDATE activity_weather SET status='ready',source=?,location_id=?,location_name=?,timezone=?,observed_at=?,temperature_c=?,humidity_pct=?,wind_direction=?,wind_degrees=?,wind_scale=?,wind_speed_kmh=?,weather_text=?,weather_code=?,fx_link=?,attribution=?,fetched_at=?,error_code=NULL WHERE activity_id=? AND attempted_at=? AND activity_start_utc=? AND latitude=? AND longitude=? AND EXISTS(SELECT 1 FROM weather_settings WHERE user_id=? AND enabled=1 AND encrypted_key=?)`,
     )
       .bind(
+        age === 0 ? "qweather_snapshot" : "qweather",
         text(location.id),
         text(location.name),
         text(location.tz),
-        text(hour.time),
+        new Date(observed).toISOString(),
         temp,
         humidity,
         text(hour.windDir),
@@ -557,8 +733,8 @@ export async function syncActivityWeather(
         text(data.fxLink),
         JSON.stringify(object(data.refer)),
         now,
-        now,
         id,
+        now,
         row.start_time_utc,
         row.latitude,
         row.longitude,
@@ -566,9 +742,13 @@ export async function syncActivityWeather(
         settings.encrypted_key,
       )
       .run();
-    await env.DB.prepare("DELETE FROM weather_cache WHERE expires_at<?")
-      .bind(now)
-      .run();
+    if (age > 0 && saved.meta.changes) {
+      await env.DB.prepare(
+        "DELETE FROM weather_cache WHERE user_id=? AND cache_key LIKE ? AND json_extract(payload, '$.localDate')=?",
+      )
+        .bind(userId, `observation:${settings.api_host}:${location.id}:%`, date)
+        .run();
+    }
     return { count: Number(saved.meta.changes > 0), unavailable: false };
   } catch (e) {
     return state("error", safeCode(e));

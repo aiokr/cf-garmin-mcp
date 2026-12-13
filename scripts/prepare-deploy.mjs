@@ -142,6 +142,28 @@ export async function prepareWorkerSecrets({
       ? ["GARMIN_PERSONAL_API_KEY"]
       : ["GARMIN_EMAIL", "GARMIN_PASSWORD"];
   const unwanted = GARMIN_SECRETS.filter((name) => !required.includes(name));
+  const secondary = ["GARMIN_SECONDARY_EMAIL", "GARMIN_SECONDARY_PASSWORD"];
+  const regionSecret = names.has("GARMIN_SECONDARY_REGION");
+  if (regionSecret && config.vars.GARMIN_SECONDARY_REGION)
+    throw new Error(
+      "GARMIN_SECONDARY_REGION is already a Worker Secret. Remove the duplicate variable.",
+    );
+  if (
+    regionSecret ||
+    secondary.some(available) ||
+    config.vars.GARMIN_SECONDARY_REGION
+  ) {
+    if (
+      !secondary.every(available) ||
+      (!regionSecret &&
+        !["CN", "GLOBAL"].includes(config.vars.GARMIN_SECONDARY_REGION))
+    )
+      throw new Error(
+        "Set GARMIN_SECONDARY_REGION (CN or GLOBAL) and both GARMIN_SECONDARY_EMAIL and GARMIN_SECONDARY_PASSWORD.",
+      );
+    required.push(...secondary);
+    if (regionSecret) required.push("GARMIN_SECONDARY_REGION");
+  }
   if (unwanted.some(available))
     throw new Error(
       "Garmin credentials conflict: choose GARMIN_AUTH_MODE=credentials with GARMIN_EMAIL + GARMIN_PASSWORD, OR personal_api with GARMIN_PERSONAL_API_KEY. Remove the other group's Worker/build secrets before deploying.",
@@ -249,9 +271,14 @@ export async function prepareDeploy({ text, env = {}, api, log = () => {} }) {
     "PROVIDER_KEY_VERSION",
     "GARMIN_AUTH_MODE",
     "GARMIN_REGION",
+    "GARMIN_SECONDARY_REGION",
+    "GARMIN_SYNC_WELLNESS",
   ]) {
     if (env[name]) patch(["vars", name], env[name]);
   }
+  // An empty template variable would overwrite the existing Worker Secret.
+  if (config.vars.GARMIN_SECONDARY_REGION === "")
+    patch(["vars", "GARMIN_SECONDARY_REGION"], undefined);
   // Remove the legacy fixed URL from existing instance configs as well.
   // Each request now determines its own application origin.
   if (config.vars?.APP_URL !== undefined) patch(["vars", "APP_URL"], undefined);
@@ -264,10 +291,12 @@ export async function prepareDeploy({ text, env = {}, api, log = () => {} }) {
     "30 2 * * SUN",
   ];
   if (
-    config.triggers?.crons?.length === legacyCrons.length &&
-    legacyCrons.every((cron) => config.triggers.crons.includes(cron))
+    (config.triggers?.crons?.length === 1 &&
+      config.triggers.crons[0] === "0,5,15,30 * * * *") ||
+    (config.triggers?.crons?.length === legacyCrons.length &&
+      legacyCrons.every((cron) => config.triggers.crons.includes(cron)))
   ) {
-    patch(["triggers", "crons"], ["0,5,15,30 * * * *"]);
+    patch(["triggers", "crons"], ["2,5,15,30 * * * *"]);
     log("Migrated legacy sync schedules to one Cron trigger.");
   }
   validateDeployConfig(config, { allowUnprovisioned: true });

@@ -23,6 +23,53 @@ async function buildTracks() {
 }
 const session = useSession();
 const connections = useConnections();
+const secondary = computed(() => connections.secondary);
+const secondaryBlock = computed(() => {
+  const target = secondary.value;
+  if (!target) return "未读取到次账号配置";
+  const missing = [
+    !target.region && "区域",
+    !target.maskedEmail && "邮箱",
+    !target.secretConfigured && "密码",
+  ].filter(Boolean);
+  if (missing.length === 3) return "未配置";
+  if (missing.length) return "请检查" + missing.join("、");
+  if (connections.provider?.mode !== "credentials")
+    return "主账号需使用账号密码";
+  if (!connections.provider.configured || !connections.connected)
+    return "请先连接主账号";
+  if (
+    connections.connected.auth_type !== "credentials" ||
+    connections.connected.region !== connections.provider.region
+  )
+    return "请重新连接主账号";
+  return "";
+});
+async function toggleUpload(stream: "activities" | "health", event: Event) {
+  const input = event.target as HTMLInputElement;
+  const enabled = input.checked;
+  input.checked = !enabled;
+  await action(async () => {
+    connections.secondary = await api<
+      NonNullable<typeof connections.secondary>
+    >("/api/v1/settings/secondary", {
+      method: "PUT",
+      body: JSON.stringify({ stream, enabled }),
+    });
+  });
+}
+async function verifySecondary() {
+  const connection = connections.connected;
+  if (!connection || secondaryBlock.value) return;
+  await action(
+    () =>
+      api(`/api/v1/connections/${connection.id}/verify-secondary`, {
+        method: "POST",
+        body: "{}",
+      }),
+    "次账号验证成功",
+  );
+}
 const toasts = useToasts();
 const busy = ref(false);
 const loading = ref(false);
@@ -81,6 +128,10 @@ const runs = ref<
     end_date: string;
     mode: string;
     counts: number;
+    secondary_uploaded: number | null;
+    secondary_skipped: number | null;
+    secondary_failed: number | null;
+    secondary_error: string | null;
     error_code: string | null;
     unavailable_sources?: string[];
   }[]
@@ -321,6 +372,7 @@ onBeforeUnmount(() => {
               ><Icon name="link" :size="16" />连接 Garmin</Button
             >
           </div>
+          <h3 class="settings-subheading">主账号</h3>
           <dl class="settings-details">
             <div>
               <dt>认证方式</dt>
@@ -364,9 +416,6 @@ onBeforeUnmount(() => {
               <dd>{{ connections.connected ? "已连接" : "未连接" }}</dd>
             </div>
           </dl>
-          <h3 v-if="connections.items.length" class="settings-subheading">
-            已链接账户
-          </h3>
           <div
             v-for="connection in connections.items"
             :key="connection.id"
@@ -417,6 +466,37 @@ onBeforeUnmount(() => {
               >验证</Button
             >
           </form>
+          <h3 class="settings-subheading">次账号</h3>
+          <dl class="settings-details">
+            <div>
+              <dt>登录邮箱</dt>
+              <dd>{{ secondary?.maskedEmail || "未配置" }}</dd>
+            </div>
+            <div>
+              <dt>服务区域</dt>
+              <dd>
+                {{
+                  secondary?.region === "CN"
+                    ? "中国大陆"
+                    : secondary?.region === "GLOBAL"
+                      ? "全球"
+                      : "未配置"
+                }}
+              </dd>
+            </div>
+            <div>
+              <dt>登录密码</dt>
+              <dd>{{ secondary?.secretConfigured ? "已配置" : "未配置" }}</dd>
+            </div>
+          </dl>
+          <div class="connection-row" style="justify-content: flex-end">
+            <Button
+              class="button secondary"
+              :disabled="busy || !!secondaryBlock"
+              @click="verifySecondary"
+              >验证次账号</Button
+            >
+          </div>
         </section>
         <section
           id="settings-weather"
@@ -500,6 +580,29 @@ onBeforeUnmount(() => {
               >
             </div>
           </form>
+          <h3 class="settings-subheading">上传到次账号</h3>
+          <p v-if="secondaryBlock" class="settings-empty">
+            {{ secondaryBlock }}
+          </p>
+          <label
+            v-for="key in ['activities', 'health'] as const"
+            :key="key"
+            class="toggle-row"
+          >
+            <span>{{ key === "activities" ? "运动记录" : "健康数据" }}</span>
+            <input
+              type="checkbox"
+              role="switch"
+              :aria-label="
+                key === 'activities'
+                  ? '上传运动记录到次账号'
+                  : '上传健康数据到次账号'
+              "
+              :disabled="busy || !!secondaryBlock"
+              :checked="!secondaryBlock && secondary?.uploads?.[key]"
+              @change="toggleUpload(key, $event)"
+            />
+          </label>
           <div v-if="showBackfill" id="sync-backfill">
             <form class="filter-bar backfill-form" @submit.prevent="sync(true)">
               <select v-model="stream" aria-label="补录类型">
@@ -538,7 +641,6 @@ onBeforeUnmount(() => {
             </form>
             <div class="track-backfill" aria-labelledby="tracks-heading">
               <h3 id="tracks-heading" class="settings-subheading">路线摘要</h3>
-              <p>从当前 FIT / GPX 文件中生成路线摘要</p>
               <p v-if="trackCoverage" role="status">
                 可用 {{ trackCoverage.ready }} · 无 GPS
                 {{ trackCoverage.no_gps }} · 等待 {{ trackCoverage.pending }} ·
@@ -582,6 +684,7 @@ onBeforeUnmount(() => {
                   <th>数据</th>
                   <th>状态</th>
                   <th>记录</th>
+                  <th>次账号上传</th>
                   <th>开始时间</th>
                   <th>诊断</th>
                 </tr>
@@ -596,11 +699,32 @@ onBeforeUnmount(() => {
                   </td>
                   <td>{{ run.counts }}</td>
                   <td>
+                    <template v-if="run.secondary_uploaded != null">
+                      {{ run.status === "running" ? "进行中 · " : "" }}成功
+                      {{ run.secondary_uploaded }} · 跳过
+                      {{ run.secondary_skipped }} · 失败
+                      {{ run.secondary_failed }}
+                      <small
+                        v-if="
+                          run.secondary_error &&
+                          run.secondary_error !== run.error_code
+                        "
+                        class="sync-missing-sources"
+                        >{{ run.secondary_error }}</small
+                      >
+                    </template>
+                    <template v-else>—</template>
+                  </td>
+                  <td>
                     {{ new Date(run.started_at).toLocaleString("zh-CN") }}
                   </td>
                   <td>
                     <div class="sync-diagnostic-heading">
-                      <code>{{ run.error_code || "—" }}</code>
+                      <span
+                        v-if="run.error_code === 'SECONDARY_DEVICE_INACTIVE'"
+                        >次账号需绑定支持健康数据的设备（419）</span
+                      >
+                      <code v-else>{{ run.error_code || "—" }}</code>
                       <Button
                         v-if="['failed', 'partial'].includes(run.status)"
                         class="text-button"
@@ -700,6 +824,7 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+<style scoped src="../components/toggle-row.css"></style>
 <style scoped>
 .settings-page {
   max-width: 1120px;
@@ -803,7 +928,7 @@ onBeforeUnmount(() => {
 .settings-section:last-child {
   min-height: calc(100dvh - 114px);
 }
-.settings-section > .panel-heading {
+.settings-content :deep(.settings-section > .panel-heading) {
   min-height: 46px;
   padding: 0 0 12px;
   margin-bottom: 24px;
@@ -811,7 +936,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 12px;
 }
-.settings-section h2 {
+.settings-content :deep(.settings-section > .panel-heading > h2) {
   font-size: 23px;
   line-height: 1.4;
   font-weight: 400;
@@ -821,6 +946,9 @@ onBeforeUnmount(() => {
   margin: 28px 0 14px;
   font-size: 14px;
   font-weight: 600;
+}
+#settings-connection dd {
+  overflow-wrap: anywhere;
 }
 .settings-details {
   margin: 0;
@@ -918,7 +1046,7 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   font-size: 11px;
 }
-.settings-count {
+.settings-content :deep(.panel-heading > span) {
   color: var(--text-2);
   font-size: 12px;
 }
@@ -1010,7 +1138,7 @@ select {
     height: 2px;
     width: auto;
   }
-  .settings-section h2 {
+  .settings-content :deep(.settings-section > .panel-heading > h2) {
     font-size: 21px;
   }
   .settings-section > .panel-heading > .row-actions {

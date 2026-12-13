@@ -33,7 +33,8 @@ const earliestMonth = ref(month.value);
 const sentinel = ref<HTMLElement | null>(null);
 const loadingMore = ref(false);
 const exhausted = ref(false);
-type CalendarActivity = ActivitySummary & CalendarWeather;
+type CalendarActivity = ActivitySummary &
+  CalendarWeather & { weather_source: string | null };
 function weatherIcon(item: CalendarWeather) {
   const text = item.weather_text ?? "";
   const night = item.weather_code?.startsWith("15");
@@ -60,9 +61,15 @@ function weatherLabel(item: CalendarActivity | DailyForecast) {
       item.night_speed_kmh == null
         ? ""
         : ` · 夜间风速 ${item.night_speed_kmh} km/h`;
-    return `${item.city}预报 · ${item.weather_text} ${item.temperature_c}～${item.high_c}°C · 白天 ${wind}${night}`;
+    return `${item.weather_text} ${item.temperature_c}～${item.high_c}°C · 白天 ${wind}${night}`;
   }
-  return `${item.name} · ${item.weather_text} ${item.temperature_c}°C · ${wind}`;
+  const source =
+    item.weather_source === "qweather_snapshot"
+      ? "最近整点实况 · "
+      : item.weather_source === "qweather_hourly"
+        ? "训练开始时段预报 · "
+        : "";
+  return `${item.name} · ${source}${item.weather_text} ${item.temperature_c}°C · ${wind}`;
 }
 const items = ref<CalendarActivity[]>([]);
 const loading = ref(false);
@@ -71,7 +78,7 @@ const weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "�
 const dayMs = 86400000;
 const forecast = ref<DailyForecast[]>([]);
 const forecastError = ref(false);
-const forecastEnd = iso(new Date(Date.parse(today) + 6 * dayMs));
+const forecastEnd = iso(new Date(Date.parse(today) + 7 * dayMs));
 watch(
   month,
   async (selected, _, onCleanup) => {
@@ -309,17 +316,6 @@ watch([month, () => props.filters], () => load(), { immediate: true });
           <tr>
             <th scope="col">
               每周总计
-              <a
-                v-if="
-                  forecast.length ||
-                  items.some((item) => item.temperature_c != null)
-                "
-                class="weather-source"
-                href="https://www.qweather.com/"
-                target="_blank"
-                rel="noopener noreferrer"
-                >和风天气</a
-              >
               <small v-if="forecastError">预报暂不可用</small>
             </th>
             <th v-for="day in weekdays" :key="day" scope="col">{{ day }}</th>
@@ -336,12 +332,7 @@ watch([month, () => props.filters], () => load(), { immediate: true });
                 {{ week.start.slice(5).replace("-", "/") }} —
                 {{ week.days[6].date.slice(5).replace("-", "/") }}
               </div>
-              <template v-if="week.start > today && !week.total.count">
-                <strong v-if="week.days.some((day) => day.weather.length)"
-                  >{{ forecast[0]?.city }}天气预报</strong
-                >
-              </template>
-              <template v-else>
+              <template v-if="week.start <= today || week.total.count">
                 <strong>{{ week.total.count }} 次运动</strong>
                 <div class="week-total">
                   {{ compactDuration(week.total.duration) }} ·
@@ -587,11 +578,6 @@ td {
 }
 .future-week td {
   height: 68px;
-}
-.weather-source {
-  float: right;
-  color: var(--text-2);
-  font-size: 11px;
 }
 .weather-values {
   display: grid;

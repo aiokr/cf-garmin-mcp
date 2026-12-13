@@ -17,6 +17,7 @@ export type ProviderOperation =
   | "readiness"
   | "devices"
   | "records"
+  | "wellness"
   | "file";
 export type ProviderQuery = {
   date?: string;
@@ -63,6 +64,7 @@ export async function providerRequest(
     readiness: `/metrics-service/metrics/trainingreadiness/${date}`,
     devices: "/device-service/deviceregistration/devices",
     records: `/personalrecord-service/personalrecord/prs/${user}`,
+    wellness: `/download-service/files/wellness/${date}`,
     file: `/download-service/files/activity/${id}`,
   };
   if (!paths[operation]) throw new ServiceError("INVALID_PROVIDER_OPERATION");
@@ -84,14 +86,15 @@ export async function providerRequest(
     url.searchParams.set("date", query.date || "");
     url.searchParams.set("nonSleepBufferMinutes", "60");
   }
+  const binary = operation === "file" || operation === "wellness";
   const response = await upstream(url, {
     headers: {
       ...(env.GARMIN_AUTH_MODE === "personal_api" ? {} : NATIVE_HEADERS),
       Authorization: `Bearer ${tokens.accessToken}`,
-      Accept: operation === "file" ? "*/*" : "application/json",
+      Accept: binary ? "*/*" : "application/json",
     },
   });
-  if (operation === "file")
+  if (binary)
     return readBytes(
       response,
       Math.min(Number(env.MAX_FIT_BYTES) || 16_777_216, 33_554_432),

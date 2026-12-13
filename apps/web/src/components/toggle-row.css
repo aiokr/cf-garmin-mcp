@@ -1,0 +1,53 @@
+.toggle-row {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  min-height: 52px;
+  margin-bottom: 0;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border-1);
+  font-size: 13px;
+}
+.toggle-row input {
+  appearance: none;
+  flex-shrink: 0;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--border-2);
+  border-radius: 999px;
+  background: var(--neutral-300);
+  cursor: pointer;
+  transition:
+    background 160ms,
+    border-color 160ms;
+}
+.toggle-row input::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 160ms;
+}
+.toggle-row input:checked {
+  background: var(--primary-500);
+  border-color: var(--primary-500);
+}
+.toggle-row input:checked::before {
+  transform: translateX(16px);
+}
+.toggle-row input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+@media (prefers-reduced-motion: reduce) {
+  .toggle-row input,
+  .toggle-row input::before {
+    transition: none;
+  }
+}

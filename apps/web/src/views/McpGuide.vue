@@ -49,7 +49,6 @@ const responseExample = JSON.stringify(
   <div class="mcp-guide">
     <div class="page-heading">
       <div>
-        <span class="eyebrow">MCP REFERENCE</span>
         <h1>MCP 说明</h1>
         <p>让 AI 客户端在授权范围内，读取本实例已同步的 Garmin 数据。</p>
       </div>

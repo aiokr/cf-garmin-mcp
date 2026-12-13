@@ -15,6 +15,7 @@
   "vars": {
     "GARMIN_AUTH_MODE": "credentials",
     "GARMIN_REGION": "CN",
+    "GARMIN_SYNC_WELLNESS": "false",
     "PROVIDER_KEY_VERSION": "1",
     "MAX_FIT_BYTES": "16777216",
   },
@@ -51,7 +52,7 @@
   ],
   "triggers": {
     // One account-level trigger; the scheduler dispatches tasks by UTC time.
-    "crons": ["0,5,15,30 * * * *"],
+    "crons": ["2,5,15,30 * * * *"],
   },
   "observability": { "enabled": false },
 }

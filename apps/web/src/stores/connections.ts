@@ -1,7 +1,10 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { api } from "../api";
-import type { ProviderStatus } from "../../../../packages/shared/src";
+import type {
+  ProviderStatus,
+  SecondaryStatus,
+} from "../../../../packages/shared/src";
 export type ConnectionSummary = {
   id: string;
   region: string;
@@ -14,6 +17,7 @@ export type ConnectionSummary = {
 };
 export const useConnections = defineStore("connections", () => {
   const provider = ref<ProviderStatus | null>(null);
+  const secondary = ref<SecondaryStatus | null>(null);
   const items = ref<ConnectionSummary[]>([]);
   const connected = computed(() =>
     items.value.find((row) => row.status === "connected"),
@@ -21,14 +25,17 @@ export const useConnections = defineStore("connections", () => {
   async function load() {
     const data = await api<{
       provider: ProviderStatus;
+      secondary: SecondaryStatus;
       connections: ConnectionSummary[];
     }>("/api/v1/connections");
     provider.value = data.provider;
+    secondary.value = data.secondary;
     items.value = data.connections;
   }
   function clear() {
     provider.value = null;
+    secondary.value = null;
     items.value = [];
   }
-  return { provider, items, connected, load, clear };
+  return { provider, secondary, items, connected, load, clear };
 });

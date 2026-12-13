@@ -1,3 +1,9 @@
+import {
+  mirrorActivity,
+  mirrorWellness,
+  secondarySession,
+} from "../providers/garmin/secondary";
+import { uploadSettings } from "../providers/garmin/config";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env";
 import {
@@ -46,7 +52,15 @@ type Pending = {
 type Command = {
   userId: string;
   connectionId: string;
-  action: "verify" | "read" | "mfa" | "revoke" | "rotate";
+  action:
+    | "verify-secondary"
+    | "mirror-wellness"
+    | "mirror"
+    | "verify"
+    | "read"
+    | "mfa"
+    | "revoke"
+    | "rotate";
   sessionId?: string;
   challengeId?: string;
   code?: string;
@@ -188,6 +202,85 @@ export class GarminAuth extends DurableObject<Env> {
     if (command.action === "rotate") {
       await this.saveTokens(row, context, tokens);
       return Response.json({ rotated: true });
+    }
+    if (
+      command.action === "mirror-wellness" ||
+      command.action === "mirror" ||
+      command.action === "verify-secondary"
+    ) {
+      const counts = { uploaded: 0, skipped: 0 };
+      try {
+        if (command.action === "verify-secondary") {
+          await secondarySession(
+            this.env,
+            this.ctx.storage,
+            context,
+            row.external_user_id,
+            true,
+          );
+          return Response.json({ verified: true });
+        }
+        const enabled = await uploadSettings(this.env, row.user_id);
+        if (
+          !enabled[
+            command.action === "mirror-wellness" ? "health" : "activities"
+          ]
+        )
+          return Response.json({ ...counts, disabled: true });
+        if (command.action === "mirror-wellness") {
+          const date = command.query?.date;
+          if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date))
+            throw new ServiceError("INVALID_DATE", 400);
+          await mirrorWellness(
+            this.env,
+            this.ctx.storage,
+            context,
+            row.external_user_id,
+            async () => {
+              const response = await this.execute({
+                ...command,
+                action: "read",
+                operation: "wellness",
+              });
+              return new Uint8Array(await response.arrayBuffer());
+            },
+            counts,
+          );
+          return Response.json(counts);
+        }
+        const id = command.query?.id;
+        if (!id) throw new ServiceError("INVALID_ACTIVITY", 400);
+        await mirrorActivity(
+          this.env,
+          this.ctx.storage,
+          context,
+          row.external_user_id,
+          id,
+          async () => {
+            const response = await this.execute({
+              ...command,
+              action: "read",
+              operation: "file",
+            });
+            return new Uint8Array(await response.arrayBuffer());
+          },
+          counts,
+        );
+      } catch (error) {
+        const code = safeCode(error);
+        const reason = code.startsWith("SECONDARY_")
+          ? code
+          : "SECONDARY_" + code;
+        if (command.action === "verify-secondary")
+          throw new ServiceError(reason, 502);
+        if (
+          command.action === "mirror-wellness" &&
+          code === "PROVIDER_DATA_UNAVAILABLE"
+        )
+          return Response.json(counts);
+        return Response.json({ ...counts, reason });
+      }
+      return Response.json(counts);
     }
     if (tokens.expiresAt < Date.now() + 60_000)
       tokens = await this.renew(row, context, tokens);
@@ -344,7 +437,7 @@ export async function readProvider<T = unknown>(
     query,
   });
   return (
-    operation === "file"
+    operation === "file" || operation === "wellness"
       ? new Uint8Array(await response.arrayBuffer())
       : await response.json()
   ) as T;

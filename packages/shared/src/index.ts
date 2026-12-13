@@ -49,6 +49,12 @@ export type InstanceStatus = {
   stage: "development";
 };
 export type Owner = { id: string; name: string; email: string; role: string };
+export type SecondaryStatus = {
+  region: "CN" | "GLOBAL" | null;
+  maskedEmail: string | null;
+  secretConfigured: boolean;
+  uploads: { activities: boolean; health: boolean };
+};
 export type ProviderStatus = {
   mode: "personal_api" | "credentials" | null;
   region: "CN" | "GLOBAL" | null;

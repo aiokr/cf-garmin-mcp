@@ -142,7 +142,6 @@ onMounted(load);
   <div class="mcp-service">
     <div class="page-heading">
       <div>
-        <span class="eyebrow">MCP SERVICE</span>
         <h1>MCP 服务<span class="warm-dot">。</span></h1>
       </div>
     </div>

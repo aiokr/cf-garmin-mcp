@@ -9,3 +9,9 @@
 GARMIN_PERSONAL_API_KEY=
 GARMIN_EMAIL=
 GARMIN_PASSWORD=
+
+# Optional activity uploads. Set both secrets and GARMIN_SECONDARY_REGION
+# (CN or GLOBAL) in vars. Only active with a credentials primary.
+GARMIN_SECONDARY_EMAIL=
+GARMIN_SECONDARY_PASSWORD=
+# Optional: GARMIN_SYNC_WELLNESS=true uploads daily health FIT files to the secondary account.
