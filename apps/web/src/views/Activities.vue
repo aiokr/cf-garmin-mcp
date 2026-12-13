@@ -239,7 +239,7 @@ onMounted(() => {
   height: 36px;
   min-height: 36px;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius);
   padding-block: 0;
   background: transparent;
 }

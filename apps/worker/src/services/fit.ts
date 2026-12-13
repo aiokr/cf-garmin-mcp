@@ -37,10 +37,13 @@ type FitSample = {
   speed_mps: number | null;
   hr_bpm: number | null;
   cadence: number | null;
+  step_length_m: number | null;
   power_w: number | null;
   elevation_m: number | null;
 };
 type FitLap = {
+  start_time: string | null;
+  end_time: string | null;
   index: number;
   duration_s: number | null;
   distance_m: number | null;
@@ -110,16 +113,23 @@ export function buildFitDetails(
     const record = records[i]!;
     const time =
       record.timestamp instanceof Date ? record.timestamp.toISOString() : null;
-    if (time)
+    if (time) {
+      const cadence = number(record.cadence);
+      const stepLength = number(record.step_length);
       samples.push({
         timestamp: time,
         distance_m: number(record.distance),
         speed_mps: number(record.enhanced_speed ?? record.speed),
         hr_bpm: number(record.heart_rate),
-        cadence: number(record.cadence),
+        cadence:
+          cadence === null
+            ? null
+            : cadence + (number(record.fractional_cadence) ?? 0),
+        step_length_m: stepLength === null ? null : stepLength / 1000,
         power_w: number(record.power),
         elevation_m: number(record.enhanced_altitude ?? record.altitude),
       });
+    }
     const lat = fitDegrees(record.position_lat, 90);
     const lon = fitDegrees(record.position_long, 180);
     if (lat !== null && lon !== null) track.push([lon, lat]);
@@ -130,6 +140,9 @@ export function buildFitDetails(
       const lap = object(raw);
       return {
         index: index + 1,
+        start_time:
+          lap.start_time instanceof Date ? lap.start_time.toJSON() : null,
+        end_time: lap.timestamp instanceof Date ? lap.timestamp.toJSON() : null,
         duration_s: number(lap.total_timer_time),
         distance_m: number(lap.total_distance),
         avg_hr: number(lap.avg_heart_rate),

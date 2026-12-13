@@ -16,7 +16,7 @@ import type {
   LngLat,
 } from "../../../../packages/shared/src";
 import Icon from "../components/Icon.vue";
-import MetricChart from "../components/MetricChart.vue";
+import ActivityTimeline from "../components/ActivityTimeline.vue";
 import MapAttribution from "../components/MapAttribution.vue";
 import { duration, numeric, sportName, pace } from "../lib/format";
 import { usePageRefresh } from "../composables/page-refresh";
@@ -62,25 +62,6 @@ const mapVisible = ref(false),
   mapLoading = ref(false);
 const mapMessage = ref("读取轨迹中…");
 const mapSource = ref<TrackDisplay["source"]>(null);
-const labels = computed(
-  () =>
-    details.value?.samples.map((row) =>
-      new Date(String(row.timestamp)).toLocaleTimeString("zh-CN", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-    ) || [],
-);
-const series = (key: string, name: string, color: string) => [
-  {
-    name,
-    color,
-    data:
-      details.value?.samples.map((row) =>
-        typeof row[key] === "number" ? (row[key] as number) : null,
-      ) || [],
-  },
-];
 async function load() {
   loading.value = true;
   try {
@@ -323,44 +304,12 @@ onMounted(load);
       <TrackMap v-if="mapVisible" :segments="segments" :tile-url="tileUrl" />
       <p v-else class="chart-empty" role="status">{{ mapMessage }}</p>
     </section>
-    <div class="trend-grid">
-      <section class="panel">
-        <div class="panel-heading"><h2>心率</h2></div>
-        <MetricChart
-          :labels="labels"
-          :series="series('hr_bpm', '心率', '--accent-warm-400')"
-          title="活动心率"
-          unit="bpm"
-        />
-      </section>
-      <section class="panel">
-        <div class="panel-heading"><h2>速度</h2></div>
-        <MetricChart
-          :labels="labels"
-          :series="series('speed_mps', '速度', '--primary-500')"
-          title="活动速度"
-          unit="m/s"
-        />
-      </section>
-      <section class="panel">
-        <div class="panel-heading"><h2>海拔</h2></div>
-        <MetricChart
-          :labels="labels"
-          :series="series('elevation_m', '海拔', '--accent-cold-400')"
-          title="活动海拔"
-          unit="m"
-        />
-      </section>
-      <section class="panel">
-        <div class="panel-heading"><h2>功率</h2></div>
-        <MetricChart
-          :labels="labels"
-          :series="series('power_w', '功率', '--primary-600')"
-          title="活动功率"
-          unit="W"
-        />
-      </section>
-    </div>
+    <ActivityTimeline
+      v-if="details?.samples.length"
+      :samples="details.samples"
+      :laps="details.laps"
+    />
+    <p v-else class="chart-empty">{{ loading ? "读取中…" : "暂无曲线数据" }}</p>
     <section class="panel recent-panel">
       <div class="panel-heading"><h2>分段</h2></div>
       <div v-if="details?.laps.length" class="table-scroll">

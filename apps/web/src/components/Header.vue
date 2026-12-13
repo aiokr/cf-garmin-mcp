@@ -51,6 +51,7 @@ onBeforeUnmount(() => observer?.disconnect());
       <span v-if="!customContent" class="breadcrumb">{{ title }}</span>
     </div>
     <div class="topbar-actions">
+      <div id="route-header-actions"></div>
       <Button
         v-if="showRefresh"
         type="button"
@@ -72,6 +73,9 @@ onBeforeUnmount(() => observer?.disconnect());
 </template>
 
 <style scoped>
+#route-header-actions:empty {
+  display: none;
+}
 .topbar {
   height: auto;
   min-height: 58px;
